@@ -100,6 +100,10 @@ pub fn close_x(color: Color, size: f32) -> Svg<'static> {
     make_svg(r#"<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>"#, color, size)
 }
 
+pub fn check(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<polyline points="20 6 9 17 4 12"/>"#, color, size)
+}
+
 pub fn minus(color: Color, size: f32) -> Svg<'static> {
     make_svg(r#"<line x1="5" y1="12" x2="19" y2="12"/>"#, color, size)
 }
@@ -114,4 +118,84 @@ pub fn sliders(color: Color, size: f32) -> Svg<'static> {
 
 pub fn wallpaper(color: Color, size: f32) -> Svg<'static> {
     make_svg(r#"<rect x="3" y="3" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>"#, color, size)
+}
+
+pub fn radio_jam(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<circle cx="12" cy="12" r="2.2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>"#,
+        color,
+        size,
+    )
+}
+
+pub fn music_note(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>"#, color, size)
+}
+
+pub fn copy(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#, color, size)
+}
+
+pub fn palette(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.26-.29-.44-.69-.44-1.13 0-.93.75-1.69 1.69-1.69h2c3.05 0 5.54-2.49 5.54-5.54C22 6.08 17.52 2 12 2z"/>"#,
+        color,
+        size,
+    )
+}
+
+pub fn chevron_left(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<polyline points="15 18 9 12 15 6"/>"#, color, size)
+}
+
+pub fn chevron_right(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<polyline points="9 18 15 12 9 6"/>"#, color, size)
+}
+
+pub fn arrow_right(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>"#, color, size)
+}
+
+pub fn plus(color: Color, size: f32) -> Svg<'static> {
+    make_svg(r#"<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>"#, color, size)
+}
+
+pub fn users(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>"#,
+        color,
+        size,
+    )
+}
+
+pub fn list_queue(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>"#,
+        color,
+        size,
+    )
+}
+
+pub fn lyrics_bubble(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/>"#,
+        color,
+        size,
+    )
+}
+
+pub fn more_dots(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>"#,
+        color,
+        size,
+    )
+}
+
+pub fn exit_fullscreen(color: Color, size: f32) -> Svg<'static> {
+    make_svg(
+        r#"<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>"#,
+        color,
+        size,
+    )
 }

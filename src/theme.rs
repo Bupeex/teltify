@@ -1,14 +1,15 @@
+use serde::{Deserialize, Serialize};
 use iced::border::Radius;
 use iced::widget::{button, container, slider, text_input};
 use iced::{Background, Border, Color, Shadow, Vector};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum AppearanceMode {
     LiquidGlass,
     UltraLight,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum NeonPreset {
     Cover,
     Cyan,
@@ -59,7 +60,7 @@ impl NeonPreset {
     ];
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum VisualizerStyle {
     Bars,
     Halo,
@@ -96,7 +97,7 @@ impl Default for UiTheme {
             neon_enabled: false,
             neon_preset: NeonPreset::Cyan,
             ultra_transparent: false,
-            cover_accent: Color::from_rgb8(236, 72, 153),
+            cover_accent: Color::from_rgb8(96, 108, 128),
             rgb_hue: 190.0,
         }
     }
@@ -143,7 +144,7 @@ impl UiTheme {
 
     pub fn window_bg(&self) -> Color {
         if self.ultra_transparent {
-            Color::from_rgba8(10, 13, 22, 0.24)
+            Color::from_rgba8(10, 13, 22, 0.10)
         } else {
             Color::from_rgb8(11, 13, 20)
         }
@@ -151,9 +152,9 @@ impl UiTheme {
 
     pub fn panel_bg(&self) -> Color {
         if self.ultra_transparent {
-            Color::from_rgba8(14, 18, 32, 0.42)
+            Color::from_rgba8(18, 22, 36, 0.32)
         } else if self.appearance == AppearanceMode::LiquidGlass {
-            Color::from_rgba8(22, 26, 42, 0.66)
+            Color::from_rgba8(32, 36, 48, 0.44)
         } else {
             Color::from_rgb8(18, 21, 30)
         }
@@ -161,9 +162,9 @@ impl UiTheme {
 
     pub fn sidebar_bg(&self) -> Color {
         if self.ultra_transparent {
-            Color::from_rgba8(14, 18, 30, 0.58)
+            Color::from_rgba8(255, 255, 255, 0.05)
         } else if self.appearance == AppearanceMode::LiquidGlass {
-            Color::from_rgba8(16, 20, 32, 0.76)
+            Color::from_rgba8(255, 255, 255, 0.065)
         } else {
             Color::from_rgb8(14, 17, 25)
         }
@@ -173,7 +174,7 @@ impl UiTheme {
         if self.ultra_transparent {
             Color::from_rgba8(20, 26, 44, 0.52)
         } else if self.appearance == AppearanceMode::LiquidGlass {
-            Color::from_rgba8(255, 255, 255, 0.055)
+            Color::from_rgba8(20, 22, 28, 0.56)
         } else {
             Color::from_rgb8(23, 27, 38)
         }
@@ -195,7 +196,7 @@ impl UiTheme {
     }
 
     pub fn text_secondary(&self) -> Color {
-        Color::from_rgba8(203, 213, 225, 0.70)
+        Color::from_rgba8(235, 235, 245, 0.68)
     }
 }
 
@@ -269,7 +270,15 @@ pub fn nav_btn_style(t: &UiTheme, active: bool) -> impl Fn(&iced::Theme, button:
                 Color::from_rgba8(255, 255, 255, 0.64)
             },
             border: Border {
-                color: if active { border_c } else { Color::TRANSPARENT },
+                color: if active {
+                    if neon {
+                        border_c
+                    } else {
+                        Color::from_rgba8(255, 255, 255, 0.22)
+                    }
+                } else {
+                    Color::TRANSPARENT
+                },
                 width: if active { 1.0 } else { 0.0 },
                 radius: Radius::from(12.0),
             },

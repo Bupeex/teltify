@@ -50,7 +50,7 @@ fn track_hash(artist: &str, track: &str) -> String {
 }
 
 fn cache_v2_path(artist: &str, track: &str) -> std::path::PathBuf {
-    config::lyrics_cache_dir().join(format!("v2_{}.json", track_hash(artist, track)))
+    config::lyrics_cache_dir().join(format!("v3_{}.json", track_hash(artist, track)))
 }
 
 fn manual_cache_path(artist: &str, track: &str) -> std::path::PathBuf {
@@ -228,39 +228,50 @@ fn verify_candidate(
         return Err("rejected:title_mismatch");
     }
 
-    // 3. Hard Reject: duration_mismatch
-    let short_single_word =
-        req_t_clean.split_whitespace().count() <= 1 || req_t_sl.len() <= 8;
-    let max_diff: i64 = if short_single_word { 5 } else { 8 };
+    // 3. Hard Reject: duration_mismatch (strict ±3s tolerance)
+    let max_diff: i64 = 3;
     let mut dur_diff_score = 0i32;
     if let (Some(rd), Some(cd)) = (req_dur_sec.filter(|&d| d > 0), cand.duration_sec.filter(|&d| d > 0)) {
         let diff = (rd as i64 - cd as i64).abs();
         if diff > max_diff {
             eprintln!(
-                "[LYRICS_VERIFY_DEBUG] provider={} candTitle='{}' candArtist='{}' durationDiffSec={} -> rejected:duration_mismatch",
-                cand.source, cand.track_name, cand.artist_name, diff
+                "[LYRICS_MATCH_DEBUG] reqTitle='{}' reqArtist='{}' reqDur={}s candTitle='{}' candArtist='{}' candDur={}s diff={}s -> rejected:duration_mismatch",
+                req_title, req_artist, rd, cand.track_name, cand.artist_name, cd, diff
             );
             return Err("rejected:duration_mismatch");
         }
         dur_diff_score = -(diff as i32) * 3;
+        if diff <= 2 {
+            dur_diff_score += 30;
+        }
     }
 
     let mut score = (primary_sim * 100.0) as i32 + (title_sim * 100.0) as i32 + dur_diff_score;
     if cand.synced {
         score += 40;
+        if cand.synced_lyrics.as_deref().map(|s| s.contains('<')).unwrap_or(false) {
+            score += 50;
+        }
     }
     eprintln!(
-        "[LYRICS_VERIFY_DEBUG] provider={} candTitle='{}' candArtist='{}' artistSim={:.2} titleSim={:.2} -> accepted (score={})",
-        cand.source, cand.track_name, cand.artist_name, primary_sim, title_sim, score
+        "[LYRICS_MATCH_DEBUG] provider={} reqTitle='{}' reqArtist='{}' reqDur={:?}s candTitle='{}' candArtist='{}' candDur={:?}s artistSim={:.2} titleSim={:.2} -> accepted (score={})",
+        cand.source, req_title, req_artist, req_dur_sec, cand.track_name, cand.artist_name, cand.duration_sec, primary_sim, title_sim, score
     );
     Ok(score)
 }
 
-pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
+pub fn parse_lrc_with_offset(lrc: &str) -> (Vec<LyricLine>, i64) {
+    let mut lrc_offset_tag_ms: i64 = 0;
     let mut lines = Vec::new();
     for raw_line in lrc.lines() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest_off) = trimmed.strip_prefix("[offset:").and_then(|s| s.strip_suffix(']')) {
+            if let Ok(off) = rest_off.trim().parse::<i64>() {
+                lrc_offset_tag_ms = off;
+            }
             continue;
         }
         let mut rest = trimmed;
@@ -286,8 +297,20 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
             });
         }
     }
+    if lrc_offset_tag_ms != 0 {
+        for l in &mut lines {
+            l.time_ms = (l.time_ms as i64 - lrc_offset_tag_ms).max(0) as u64;
+            for w in &mut l.words {
+                w.time_ms = (w.time_ms as i64 - lrc_offset_tag_ms).max(0) as u64;
+            }
+        }
+    }
     lines.sort_by_key(|l| l.time_ms);
-    lines
+    (lines, lrc_offset_tag_ms)
+}
+
+pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
+    parse_lrc_with_offset(lrc).0
 }
 
 fn parse_timestamp_ms(tag: &str) -> Option<u64> {
@@ -404,10 +427,10 @@ fn value_to_candidate(v: &Value, source: &str) -> Option<LyricsCandidate> {
 }
 
 fn candidate_to_response(cand: &LyricsCandidate) -> LyricsResponse {
-    let lines = cand
+    let (lines, lrc_offset_tag_ms) = cand
         .synced_lyrics
         .as_deref()
-        .map(parse_lrc)
+        .map(parse_lrc_with_offset)
         .unwrap_or_default();
     LyricsResponse {
         track_name: cand.track_name.clone(),
@@ -417,6 +440,8 @@ fn candidate_to_response(cand: &LyricsCandidate) -> LyricsResponse {
         lines,
         plain_lyrics: cand.plain_lyrics.clone(),
         source: cand.source.clone(),
+        lrc_offset_tag_ms,
+        duration_sec: cand.duration_sec,
     }
 }
 
@@ -441,11 +466,11 @@ pub async fn fetch_lyrics(
         }
     }
 
-    // 2. lyrics_cache_v2 (18h TTL for empty/not_found, permanent for verified matches)
+    // 2. lyrics_cache_v3 (18h TTL for empty/not_found, permanent for verified matches)
     let v2_path = cache_v2_path(clean_artist, clean_track);
     if let Ok(raw) = fs::read_to_string(&v2_path) {
         if let Ok(cached) = serde_json::from_str::<CachedLyricsV2>(&raw) {
-            if cached.version == 2 {
+            if cached.version == 3 {
                 let has_content = cached.response.synced
                     || cached.response.plain_lyrics.is_some()
                     || cached.response.instrumental;
@@ -626,6 +651,8 @@ pub async fn fetch_lyrics(
                 lines: Vec::new(),
                 plain_lyrics: None,
                 source: "none".to_string(),
+                lrc_offset_tag_ms: 0,
+                duration_sec: None,
             }
         }
     };
@@ -634,7 +661,7 @@ pub async fn fetch_lyrics(
     let has_content = result.synced || result.plain_lyrics.is_some() || result.instrumental;
     if has_content || !had_network_error {
         let entry = CachedLyricsV2 {
-            version: 2,
+            version: 3,
             saved_at_sec: now_epoch_sec(),
             matched_artist: result.artist_name.clone(),
             matched_title: result.track_name.clone(),

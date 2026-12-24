@@ -367,6 +367,10 @@ pub struct LyricsResponse {
     pub lines: Vec<LyricLine>,
     pub plain_lyrics: Option<String>,
     pub source: String,
+    #[serde(default)]
+    pub lrc_offset_tag_ms: i64,
+    #[serde(default)]
+    pub duration_sec: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

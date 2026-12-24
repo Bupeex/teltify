@@ -1,0 +1,8 @@
+[
+  {
+    "version": "1.8.4",
+    "title": "Teltify v1.8.4 · Notas del parche",
+    "published_at": "2026-12-24",
+    "body_markdown": "## Novedades de Teltify v1.8.4\n- **modo Telfi y color dinámico**: eliminado el recuadro oscuro rectangular detrás de las letras y corregida la transición de color de fondo para adaptarse a cada canción (incluidas portadas vibrantes y monocromas).\n- **Dock reproductor y Joyas para ti**: dock inferior sólido y bien alineado sin solaparse con `Joyas para ti` ni renderizar en negro, más portadas oficiales de álbum y filtrado limpio en `Joyas para ti`.\n- **Controles rápidos**: pausa y reanudación con la barra espaciadora (`Espacio`) fuera de cuadros de texto, y apertura instantánea de la Isla Dinámica al primer clic.\n- **Discord Rich Presence**: integración en vivo (`Escuchando Telfity`) con portada, barra de tiempo, letras sincronizadas línea a línea y ajustes en `Ajustes -> Discord`.\n- **DJ Telfi**: mejoras de comprensión musical, memoria de sesión, control de reproducción por chat, `+ Cola` y chips de respuesta rápida."
+  }
+]
