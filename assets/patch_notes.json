@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.8.6",
+    "title": "Teltify v1.8.6 · Notas del parche",
+    "published_at": "2026-12-24",
+    "body_markdown": "## Novedades de Teltify v1.8.6\n- **Reproductor inferior Liquid Glass**: restaurados todos los controles del dock y suavizado el brillo superior del acabado translúcido.\n- **Joyas para ti (`Inicio`)**: corregido el recorte definitivo de las portadas para que no traspasen el reproductor inferior.\n- **Recomendaciones personalizadas**: mejorada la afinidad de **`Joyas para ti`** según los artistas de cada cuenta."
+  },
+  {
     "version": "1.8.5",
     "title": "Teltify v1.8.5 · Notas del parche",
     "published_at": "2026-12-24",

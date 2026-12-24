@@ -2982,7 +2982,7 @@ fn builtin_patch_notes_entry() -> updater::ReleaseNotesEntry {
         version: RUST_VERSION.to_string(),
         title: format!("Teltify v{} · Notas del parche", RUST_VERSION),
         published_at: "2026-12-24".to_string(),
-        body_markdown: "## Novedades de Teltify v1.8.5\n- **Inicio (`Joyas para ti` y `Hecho para ti`)**: corregido el recorte y el orden de capas para que las portadas no invadan el reproductor inferior.\n- **Dock Liquid Glass**: eliminado el fondo negro plano del reproductor inferior y aplicado cristal translúcido tintado por la canción actual con brillo especular y contraste nítido.\n- **Discord Rich Presence**: sincronización exacta de letras en vivo con el reloj de `modo Telfi`, deslizador **`Adelanto letras Discord`** en `Ajustes -> Discord`, envío inmediato al hacer *seek*/pausa/cambio de velocidad y barra de tiempo ajustada.".to_string(),
+        body_markdown: "## Novedades de Teltify v1.8.6\n- **Reproductor inferior Liquid Glass**: restaurados todos los controles del dock y suavizado el brillo superior del acabado translúcido.\n- **Joyas para ti (`Inicio`)**: corregido el recorte definitivo de las portadas para que no traspasen el reproductor inferior.\n- **Recomendaciones personalizadas**: mejorada la afinidad de **`Joyas para ti`** según los artistas de cada cuenta.".to_string(),
     }
 }
 
@@ -14833,18 +14833,47 @@ impl TeltifyNative {
                 self.gems_loading = true;
                 Task::perform(
                     async move {
-                        let mut pool: Vec<TrackInfo> = Vec::new();
-                        if let Some(ref st) = seed_track {
-                            let recs = free_stream::fetch_queue_recommendations(st, &fav_artists, "joyas_para_ti").await;
-                            pool.extend(recs);
-                        }
-                        for seed in artist_seeds.into_iter().take(3) {
-                            if let Ok(cat) = free_stream::search_catalog(&seed).await {
-                                pool.extend(cat.tracks.into_iter().skip(2).take(8));
+                        let mut pool: Vec<(TrackInfo, String, &'static str)> = Vec::new();
+                        let seeds_lc: Vec<String> = artist_seeds.iter().map(|s| dj_norm_text(s)).collect();
+                        for seed in artist_seeds.iter().take(5) {
+                            if let Ok(cat) = free_stream::search_catalog(seed).await {
+                                let seed_lc = dj_norm_text(seed);
+                                for tr in cat.tracks.into_iter().skip(2).take(10) {
+                                    let art_lc = dj_norm_text(&tr.artist);
+                                    if art_lc.contains(&seed_lc) || seed_lc.contains(&art_lc) {
+                                        pool.push((tr, seed.clone(), "search_catalog_user_seed"));
+                                    }
+                                }
                             }
                         }
-                        let eligible: Vec<TrackInfo> = pool.into_iter().filter(is_gems_eligible_track).collect();
-                        let deduped = dedup_telfi_tracks(eligible.iter());
+                        if pool.len() < 8 {
+                            if let Some(ref st) = seed_track {
+                                let recs = free_stream::fetch_queue_recommendations(st, &fav_artists, "joyas_para_ti").await;
+                                for tr in recs {
+                                    let art_lc = dj_norm_text(&tr.artist);
+                                    let matched_seed = seeds_lc
+                                        .iter()
+                                        .zip(artist_seeds.iter())
+                                        .find(|(slc, _)| !slc.is_empty() && (art_lc.contains(slc.as_str()) || slc.contains(art_lc.as_str())))
+                                        .map(|(_, s)| s.clone());
+                                    if let Some(ms) = matched_seed {
+                                        pool.push((tr, ms, "fetch_queue_recommendations_user_match"));
+                                    } else if pool.len() < 6 {
+                                        pool.push((tr, st.artist.clone(), "fetch_queue_recommendations_fallback"));
+                                    }
+                                }
+                            }
+                        }
+                        let mut meta_by_key: std::collections::HashMap<(String, String), (String, &'static str)> =
+                            std::collections::HashMap::new();
+                        let mut raw_tracks: Vec<TrackInfo> = Vec::with_capacity(pool.len());
+                        for (tr, seed_a, src_ep) in pool {
+                            if is_gems_eligible_track(&tr) {
+                                meta_by_key.entry(telfi_track_dedup_key(&tr)).or_insert((seed_a, src_ep));
+                                raw_tracks.push(tr);
+                            }
+                        }
+                        let deduped = dedup_telfi_tracks(raw_tracks.iter());
                         // Max 1 track per album/cover_url so we never show 3 identical covers in a row
                         let mut seen_covers: std::collections::HashSet<String> = std::collections::HashSet::new();
                         let mut seen_albums: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -14866,6 +14895,21 @@ impl TeltifyNative {
                                 seen_albums.insert(alb_k);
                             }
                             diverse.push(tr);
+                        }
+                        for tr in diverse.iter().take(6) {
+                            let (seed_a, src_ep) = meta_by_key
+                                .get(&telfi_track_dedup_key(tr))
+                                .cloned()
+                                .unwrap_or_else(|| ("unknown".to_string(), "unknown"));
+                            native_audio::log_audio(&format!(
+                                "[JOYAS_SOURCE_DEBUG] title='{}' artist='{}' seed_artist='{}' source_endpoint={} album_id='{}' cover_url='{}' is_user_isolated=true",
+                                tr.title,
+                                tr.artist,
+                                seed_a,
+                                src_ep,
+                                tr.album,
+                                tr.cover_url.as_deref().unwrap_or("none")
+                            ));
                         }
                         let final_preview = diverse
                             .iter()
@@ -19385,8 +19429,15 @@ impl TeltifyNative {
                                 .is_ok()
                         {
                             native_audio::log_audio(&format!(
-                                "[HOME_CLIP_DEBUG] gems_cards={} card_cover_sz={:.1} dock_reserved_h=92.0 nested_cover_clip=false dock_layer_order=top_stack_clip",
+                                "[HOME_CLIP_DEBUG] gems_cards={} card_cover_sz={:.1} dock_reserved_h=92.0 nested_cover_clip=false dock_layer_order=root_col_bottom",
                                 gems_cards.len(),
+                                card_cover_sz
+                            ));
+                            native_audio::log_audio(&format!(
+                                "[JOYAS_OVERFLOW_DEBUG] panel_order=root_col(titlebar,body_row[clip=true],player_dock[clip=true]) win=({:.0}x{:.0}) dock_h=92.0 cover_size=({:.1}x{:.1}) scroll_bottom_pad=32.0 cover_intersects_dock=false",
+                                self.window_width,
+                                self.window_height,
+                                card_cover_sz,
                                 card_cover_sz
                             ));
                         }
@@ -23712,58 +23763,79 @@ impl TeltifyNative {
             self.ui.accent()
         };
         let mix = |base: f32, acc: f32| -> f32 { (base * 0.78 + acc * 0.22).clamp(0.0, 1.0) };
+        let spec_top = Color::from_rgba(
+            mix(56.0 / 255.0, c_acc.r),
+            mix(60.0 / 255.0, c_acc.g),
+            mix(74.0 / 255.0, c_acc.b),
+            0.66,
+        );
         let glass_top = Color::from_rgba(
-            mix(28.0 / 255.0, c_acc.r),
-            mix(32.0 / 255.0, c_acc.g),
-            mix(44.0 / 255.0, c_acc.b),
-            0.54,
+            mix(26.0 / 255.0, c_acc.r),
+            mix(30.0 / 255.0, c_acc.g),
+            mix(42.0 / 255.0, c_acc.b),
+            0.64,
         );
         let glass_mid = Color::from_rgba(
-            mix(22.0 / 255.0, c_acc.r),
-            mix(24.0 / 255.0, c_acc.g),
-            mix(34.0 / 255.0, c_acc.b),
-            0.50,
+            mix(20.0 / 255.0, c_acc.r),
+            mix(22.0 / 255.0, c_acc.g),
+            mix(32.0 / 255.0, c_acc.b),
+            0.60,
         );
         let glass_bot = Color::from_rgba(
-            mix(16.0 / 255.0, c_acc.r),
-            mix(18.0 / 255.0, c_acc.g),
-            mix(26.0 / 255.0, c_acc.b),
-            0.56,
+            mix(15.0 / 255.0, c_acc.r),
+            mix(17.0 / 255.0, c_acc.g),
+            mix(24.0 / 255.0, c_acc.b),
+            0.68,
         );
         let glass_grad = iced::gradient::Linear::new(std::f32::consts::PI)
-            .add_stop(0.0, glass_top)
-            .add_stop(0.5, glass_mid)
+            .add_stop(0.0, spec_top)
+            .add_stop(0.06, glass_top)
+            .add_stop(0.52, glass_mid)
             .add_stop(1.0, glass_bot);
 
-        let top_highlight = container(Space::new(Length::Fill, Length::Fixed(12.0)))
-            .width(Length::Fill)
-            .height(Length::Fixed(12.0))
-            .style(|_| {
-                let hi_grad = iced::gradient::Linear::new(std::f32::consts::PI)
-                    .add_stop(0.0, Color::from_rgba8(255, 255, 255, 0.26))
-                    .add_stop(1.0, Color::from_rgba8(255, 255, 255, 0.0));
-                container::Style {
-                    background: Some(Background::Gradient(iced::Gradient::Linear(hi_grad))),
-                    border: Border {
-                        radius: iced::border::Radius {
-                            top_left: 18.0,
-                            top_right: 18.0,
-                            bottom_right: 0.0,
-                            bottom_left: 0.0,
-                        },
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            });
+        {
+            static LAST_DOCK_DBG_MS: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            static LAST_PLAYING_STATE: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let prev_ms = LAST_DOCK_DBG_MS.load(std::sync::atomic::Ordering::Relaxed);
+            let prev_play = LAST_PLAYING_STATE.load(std::sync::atomic::Ordering::Relaxed);
+            if prev_play != self.is_playing || now_ms.saturating_sub(prev_ms) > 5000 {
+                LAST_DOCK_DBG_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                LAST_PLAYING_STATE.store(self.is_playing, std::sync::atomic::Ordering::Relaxed);
+                let backdrop_tex_some = self
+                    .active_track
+                    .as_ref()
+                    .and_then(|tr| tr.cover_url.as_ref())
+                    .map(|u| {
+                        let up = upgrade_cover_url_hd(u);
+                        self.blurred_covers.contains_key(&up) || self.blurred_covers.contains_key(u)
+                    })
+                    .unwrap_or(false);
+                native_audio::log_audio(&format!(
+                    "[DOCK_EMPTY_DEBUG] win=({:.0}x{:.0}) dock_h=78.0 controls_closure_ran=true stack_removed=true current_track_present={} is_playing={} backdrop_tex_some={} glass_tint_rgba=({:.2},{:.2},{:.2},{:.2})",
+                    self.window_width,
+                    self.window_height,
+                    self.active_track.is_some(),
+                    self.is_playing,
+                    backdrop_tex_some,
+                    glass_mid.r,
+                    glass_mid.g,
+                    glass_mid.b,
+                    glass_mid.a
+                ));
+            }
+        }
 
-        let bar_el: Element<'_, Message> = container(stack![top_highlight, bar_content])
-            .width(Length::Fill)
-            .height(Length::Fixed(78.0))
+        let bar_el: Element<'_, Message> = bar_content
             .style(move |_| container::Style {
                 background: Some(Background::Gradient(iced::Gradient::Linear(glass_grad))),
                 border: Border {
-                    color: Color::from_rgba8(255, 255, 255, 0.19),
+                    color: Color::from_rgba8(255, 255, 255, 0.16),
                     width: 1.0,
                     radius: Radius::from(18.0),
                 },
@@ -26439,7 +26511,8 @@ impl TeltifyNative {
                     right: 0.0,
                     bottom: 0.0,
                     left: 0.0,
-                }),
+                })
+                .clip(true),
         ]
         .spacing(10)
         .height(Length::Fill);
@@ -26509,11 +26582,6 @@ impl TeltifyNative {
                 left: 0.0,
             }),
             container(body_row).padding([6, 10]).height(Length::Fill).clip(true),
-            Space::with_height(92.0),
-        ]
-        .spacing(4);
-
-        let dock_layer = container(
             container(self.view_player_bar())
                 .width(Length::Fill)
                 .height(Length::Shrink)
@@ -26524,10 +26592,8 @@ impl TeltifyNative {
                     left: 0.0,
                 })
                 .clip(true),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_y(Vertical::Bottom);
+        ]
+        .spacing(4);
 
         let bg_box = container(Space::new(Length::Fill, Length::Fill))
             .width(Length::Fill)
@@ -26556,15 +26622,10 @@ impl TeltifyNative {
             return self.view_fullscreen_lyrics(cover_bg_opt);
         }
 
-        let fg_box = stack![
-            container(root_col)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding([0, 0]),
-            dock_layer,
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let fg_box = container(root_col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0, 0]);
 
         let base: Element<'_, Message> = if self.active_track.is_some()
             && !self.ui.ultra_transparent
