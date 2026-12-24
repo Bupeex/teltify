@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.8.7",
+    "title": "Teltify v1.8.7 · Notas del parche",
+    "published_at": "2026-12-24",
+    "body_markdown": "## Novedades de Teltify v1.8.7\n- **Joyas para ti (`Inicio`)**: corregido definitivamente el recorte geométrico de las portadas para que no traspasen ni tapen el reproductor inferior."
+  },
+  {
     "version": "1.8.6",
     "title": "Teltify v1.8.6 · Notas del parche",
     "published_at": "2026-12-24",

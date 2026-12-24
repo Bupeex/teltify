@@ -2982,7 +2982,7 @@ fn builtin_patch_notes_entry() -> updater::ReleaseNotesEntry {
         version: RUST_VERSION.to_string(),
         title: format!("Teltify v{} · Notas del parche", RUST_VERSION),
         published_at: "2026-12-24".to_string(),
-        body_markdown: "## Novedades de Teltify v1.8.6\n- **Reproductor inferior Liquid Glass**: restaurados todos los controles del dock y suavizado el brillo superior del acabado translúcido.\n- **Joyas para ti (`Inicio`)**: corregido el recorte definitivo de las portadas para que no traspasen el reproductor inferior.\n- **Recomendaciones personalizadas**: mejorada la afinidad de **`Joyas para ti`** según los artistas de cada cuenta.".to_string(),
+        body_markdown: "## Novedades de Teltify v1.8.7\n- **Joyas para ti (`Inicio`)**: corregido definitivamente el recorte geométrico de las portadas para que no traspasen ni tapen el reproductor inferior.".to_string(),
     }
 }
 
@@ -7147,6 +7147,140 @@ fn decode_animated_gif_frames(bytes: &[u8]) -> Option<AnimatedGif> {
             w: out_w,
             h: out_h,
         })
+    }
+}
+
+struct ClippedCoverWidget {
+    handle: iced_image::Handle,
+    size: f32,
+    dock_y_min: f32,
+    log_gems: bool,
+}
+
+impl<Message> iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for ClippedCoverWidget {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(self.size), Length::Fixed(self.size))
+    }
+
+    fn layout(
+        &self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.resolve(
+            Length::Fixed(self.size),
+            Length::Fixed(self.size),
+            Size::ZERO,
+        ))
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::image::Renderer as _;
+        let bounds = layout.bounds();
+        let vp_bottom = (viewport.y + viewport.height).min(self.dock_y_min);
+        let safe_vp = iced::Rectangle {
+            x: viewport.x,
+            y: viewport.y,
+            width: viewport.width,
+            height: (vp_bottom - viewport.y).max(0.0),
+        };
+        let Some(vis) = bounds.intersection(&safe_vp) else {
+            return;
+        };
+        if vis.width < 1.0 || vis.height < 1.0 {
+            return;
+        }
+        let uv_min_x = ((vis.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
+        let uv_max_x = ((vis.x + vis.width - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
+        let uv_min_y = ((vis.y - bounds.y) / bounds.height.max(1.0)).clamp(0.0, 1.0);
+        let uv_max_y = ((vis.y + vis.height - bounds.y) / bounds.height.max(1.0)).clamp(0.0, 1.0);
+
+        let is_clipped = vis.height < bounds.height - 0.5 || vis.width < bounds.width - 0.5;
+        let draw_handle = if is_clipped {
+            if let iced_image::Handle::Rgba {
+                width,
+                height,
+                pixels,
+                ..
+            } = &self.handle
+            {
+                let w = *width as usize;
+                let h = *height as usize;
+                if w > 0 && h > 0 && pixels.len() >= w * h * 4 {
+                    let x0 = ((uv_min_x * w as f32).floor() as usize).min(w.saturating_sub(1));
+                    let x1 = ((uv_max_x * w as f32).ceil() as usize).clamp(x0 + 1, w);
+                    let y0 = ((uv_min_y * h as f32).floor() as usize).min(h.saturating_sub(1));
+                    let y1 = ((uv_max_y * h as f32).ceil() as usize).clamp(y0 + 1, h);
+                    let cw = x1 - x0;
+                    let ch = y1 - y0;
+                    let mut out = Vec::with_capacity(cw * ch * 4);
+                    for row in y0..y1 {
+                        let start = (row * w + x0) * 4;
+                        let end = (row * w + x1) * 4;
+                        out.extend_from_slice(&pixels[start..end]);
+                    }
+                    iced_image::Handle::from_rgba(cw as u32, ch as u32, out)
+                } else {
+                    self.handle.clone()
+                }
+            } else {
+                self.handle.clone()
+            }
+        } else {
+            self.handle.clone()
+        };
+
+        if self.log_gems {
+            static LAST_CLIP_ASSERT_MS: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let prev = LAST_CLIP_ASSERT_MS.load(std::sync::atomic::Ordering::Relaxed);
+            if now_ms.saturating_sub(prev) > 3000
+                && LAST_CLIP_ASSERT_MS
+                    .compare_exchange(
+                        prev,
+                        now_ms,
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                    )
+                    .is_ok()
+            {
+                let escapes = (vis.y + vis.height) > (self.dock_y_min + 0.5);
+                native_audio::log_audio(&format!(
+                    "[JOYAS_CLIP_ASSERT] scroll_clip_rect=({:.1},{:.1},{:.1},{:.1}) dock_y_min={:.1} cover_rect_raw=({:.1},{:.1},{:.1},{:.1}) cover_rect_drawn=({:.1},{:.1},{:.1},{:.1}) uv_max_y={:.3} cover_escapes_dock={}",
+                    viewport.x,
+                    viewport.y,
+                    viewport.width,
+                    viewport.height,
+                    self.dock_y_min,
+                    bounds.x,
+                    bounds.y,
+                    bounds.width,
+                    bounds.height,
+                    vis.x,
+                    vis.y,
+                    vis.width,
+                    vis.height,
+                    uv_max_y,
+                    escapes
+                ));
+            }
+        }
+
+        renderer.draw_image(iced::advanced::image::Image::new(draw_handle), vis);
     }
 }
 
@@ -17858,6 +17992,56 @@ impl TeltifyNative {
         self.liked_tracks.iter().any(|t| t.id == id)
     }
 
+    fn render_cover_home_clipped(
+        &self,
+        url: &Option<String>,
+        size: f32,
+        radius: f32,
+        log_gems: bool,
+    ) -> Element<'_, Message> {
+        let up_u = url.as_ref().map(|u| upgrade_cover_url_hd(u));
+        let handle_opt = up_u.as_ref().and_then(|u| {
+            if size >= 96.0 {
+                self.hd_covers
+                    .get(u)
+                    .or_else(|| url.as_ref().and_then(|raw_u| self.hd_covers.get(raw_u)))
+                    .or_else(|| self.covers.get(u))
+                    .or_else(|| url.as_ref().and_then(|raw_u| self.covers.get(raw_u)))
+            } else {
+                self.covers
+                    .get(u)
+                    .or_else(|| url.as_ref().and_then(|raw_u| self.covers.get(raw_u)))
+            }
+        });
+        let dock_y_min = (self.window_height - 96.0).max(120.0);
+        let content: Element<'_, Message> = if let Some(handle) = handle_opt {
+            Element::new(ClippedCoverWidget {
+                handle: handle.clone(),
+                size,
+                dock_y_min,
+                log_gems,
+            })
+        } else {
+            icons::disc(self.ui.text_secondary(), (size * 0.44).max(14.0)).into()
+        };
+
+        container(content)
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgba8(255, 255, 255, 0.06))),
+                border: Border {
+                    color: Color::from_rgba8(255, 255, 255, 0.14),
+                    width: 1.0,
+                    radius: Radius::from(radius),
+                },
+                ..Default::default()
+            })
+            .into()
+    }
+
     fn render_cover(&self, url: &Option<String>, size: f32, radius: f32) -> Element<'_, Message> {
         let is_circle = radius >= 500.0;
         let up_u = url.as_ref().map(|u| upgrade_cover_url_hd(u));
@@ -19165,7 +19349,7 @@ impl TeltifyNative {
                         column![
                             button(
                                 column![
-                                    container(self.render_cover(&tr.cover_url, card_cover_sz, 12.0))
+                                    container(self.render_cover_home_clipped(&tr.cover_url, card_cover_sz, 12.0, false))
                                         .width(Length::Fill)
                                         .align_x(Alignment::Center),
                                     text(t_trunc).size(13.0).color(Color::WHITE).wrapping(iced::widget::text::Wrapping::None),
@@ -19342,14 +19526,14 @@ impl TeltifyNative {
                             .align_y(Vertical::Bottom)
                             .padding(8);
                             stack![
-                                container(self.render_cover(&tr.cover_url, card_cover_sz, 12.0))
+                                container(self.render_cover_home_clipped(&tr.cover_url, card_cover_sz, 12.0, true))
                                     .width(Length::Fill)
                                     .align_x(Alignment::Center),
                                 play_badge,
                             ]
                             .into()
                         } else {
-                            container(self.render_cover(&tr.cover_url, card_cover_sz, 12.0))
+                            container(self.render_cover_home_clipped(&tr.cover_url, card_cover_sz, 12.0, true))
                                 .width(Length::Fill)
                                 .align_x(Alignment::Center)
                                 .into()
