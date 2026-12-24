@@ -5,14 +5,25 @@ pub const DISCORD_CLIENT_ID: &str = "1580605784243445832";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscordPresencePayload {
+    pub track_id: String,
     pub title: String,
     pub artist: String,
     pub album: String,
     pub cover_url: Option<String>,
     pub lyric_line: Option<String>,
+    pub active_line_in_telfi: Option<String>,
     pub is_playing: bool,
     pub pos_ms: u64,
     pub duration_ms: u64,
+    pub playback_rate: f32,
+    pub telfi_pos_ms: u64,
+    pub lookahead_ms: i64,
+    pub eval_pos_ms: u64,
+    pub lrc_offset_tag_ms: i64,
+    pub user_offset_ms: i64,
+    pub line_start_ms: u64,
+    pub line_end_ms: u64,
+    pub remaining_ms: u64,
     pub enabled: bool,
     pub live_lyrics_enabled: bool,
     pub reason: String,
@@ -89,14 +100,25 @@ pub fn clear_on_exit() {
     if let Ok(mut g) = mtx.lock() {
         g.shutdown = true;
         g.latest = Some(DiscordPresencePayload {
+            track_id: String::new(),
             title: String::new(),
             artist: String::new(),
             album: String::new(),
             cover_url: None,
             lyric_line: None,
+            active_line_in_telfi: None,
             is_playing: false,
             pos_ms: 0,
             duration_ms: 0,
+            playback_rate: 1.0,
+            telfi_pos_ms: 0,
+            lookahead_ms: 450,
+            eval_pos_ms: 0,
+            lrc_offset_tag_ms: 0,
+            user_offset_ms: 0,
+            line_start_ms: 0,
+            line_end_ms: 0,
+            remaining_ms: 0,
             enabled: false,
             live_lyrics_enabled: false,
             reason: "app_exit".to_string(),
@@ -110,7 +132,16 @@ pub fn clear_on_exit() {
 pub fn update_presence(payload: DiscordPresencePayload) {
     let immediate = matches!(
         payload.reason.as_str(),
-        "track_change" | "play_pause" | "seek" | "toggle_rpc" | "toggle_lyrics" | "reconnect" | "app_exit"
+        "track_change"
+            | "play_pause"
+            | "seek"
+            | "playback_rate"
+            | "lyrics_loaded"
+            | "lookahead_change"
+            | "toggle_rpc"
+            | "toggle_lyrics"
+            | "reconnect"
+            | "app_exit"
     );
     let (mtx, cv) = shared_state();
     if let Ok(mut g) = mtx.lock() {
@@ -233,7 +264,7 @@ fn rpc_worker_loop() {
         let mut next_connect_at = Instant::now();
         let mut last_sent_seq = 0u64;
         let mut last_sent_at = Instant::now() - Duration::from_secs(30);
-        let mut lyric_cooldown_ms = 3500u64;
+        let mut lyric_cooldown_ms = 2200u64;
         let mut last_sent_key = String::new();
 
         loop {
@@ -320,10 +351,18 @@ fn rpc_worker_loop() {
                 continue;
             }
 
-            // Throttle lyric-only updates to avoid Discord IPC rate limits
+            // Throttle lyric-only updates to avoid Discord IPC rate limits, coalescing to the latest payload
             let elapsed_ms = last_sent_at.elapsed().as_millis() as u64;
-            if !immediate && !shutdown && elapsed_ms < lyric_cooldown_ms {
-                std::thread::sleep(Duration::from_millis(250));
+            let cooldown_left_ms = if immediate || shutdown {
+                0
+            } else {
+                lyric_cooldown_ms.saturating_sub(elapsed_ms)
+            };
+            if cooldown_left_ms > 0 {
+                if let Ok(g) = mtx.lock() {
+                    let wait_slice = Duration::from_millis(cooldown_left_ms.min(250));
+                    let _ = cv.wait_timeout(g, wait_slice);
+                }
                 continue;
             }
 
@@ -335,7 +374,16 @@ fn rpc_worker_loop() {
             };
 
             let pid = std::process::id();
-            let (activity_json, dedup_key, details_dbg, state_dbg, lyric_dbg, large_img_dbg) =
+            let (
+                activity_json,
+                dedup_key,
+                details_dbg,
+                state_dbg,
+                lyric_dbg,
+                large_img_dbg,
+                discord_start_ts,
+                discord_end_ts,
+            ) =
                 if !payload.enabled || payload.title.trim().is_empty() {
                     let act = serde_json::json!({
                         "cmd": "SET_ACTIVITY",
@@ -349,6 +397,8 @@ fn rpc_worker_loop() {
                         "none".to_string(),
                         "none".to_string(),
                         "none".to_string(),
+                        0u64,
+                        0u64,
                     )
                 } else {
                     let title_clean = clean_rpc_text(&payload.title, 120, "Teltify");
@@ -360,23 +410,27 @@ fn rpc_worker_loop() {
                     let (details, state, lyric_sent) = if has_live_lyric {
                         let l_txt = clean_rpc_text(
                             payload.lyric_line.as_deref().unwrap_or(""),
-                            120,
+                            128,
                             "♪ Instrumental",
                         );
                         let det = clean_rpc_text(
                             &format!("{} — {}", title_clean, artist_clean),
-                            120,
+                            128,
                             &title_clean,
                         );
                         (det, l_txt.clone(), l_txt)
                     } else if !payload.is_playing {
                         (
-                            title_clean.clone(),
-                            clean_rpc_text(&format!("En pausa · {}", artist_clean), 120, "En pausa"),
+                            clean_rpc_text(&title_clean, 128, "Teltify"),
+                            clean_rpc_text(&format!("En pausa · {}", artist_clean), 128, "En pausa"),
                             "none".to_string(),
                         )
                     } else {
-                        (title_clean.clone(), artist_clean.clone(), "none".to_string())
+                        (
+                            clean_rpc_text(&title_clean, 128, "Teltify"),
+                            clean_rpc_text(&artist_clean, 128, "Música"),
+                            "none".to_string(),
+                        )
                     };
 
                     let mut act_obj = serde_json::json!({
@@ -407,21 +461,29 @@ fn rpc_worker_loop() {
                     assets.insert("large_text".to_string(), serde_json::Value::String(large_text));
                     act_obj["assets"] = serde_json::Value::Object(assets);
 
-                    if payload.is_playing && payload.duration_ms > 0 {
+                    let (discord_start_ts, discord_end_ts) = if payload.is_playing && payload.duration_ms > 0 {
                         let now_ms = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .map(|d| d.as_millis() as u64)
                             .unwrap_or(0);
-                        let pos_clamped = payload.pos_ms.min(payload.duration_ms);
-                        let start_ms = now_ms.saturating_sub(pos_clamped);
-                        let end_ms = start_ms.saturating_add(payload.duration_ms);
+                        let rate = (payload.playback_rate as f64).clamp(0.25, 4.0);
+                        let pos_clamped = payload.telfi_pos_ms.min(payload.duration_ms);
+                        let wall_elapsed_ms = ((pos_clamped as f64) / rate).round() as u64;
+                        let wall_total_ms = ((payload.duration_ms as f64) / rate).round() as u64;
+                        let start_ms = now_ms.saturating_sub(wall_elapsed_ms);
+                        let end_ms = start_ms.saturating_add(wall_total_ms);
                         if start_ms < end_ms {
                             act_obj["timestamps"] = serde_json::json!({
                                 "start": start_ms,
                                 "end": end_ms
                             });
+                            (start_ms, end_ms)
+                        } else {
+                            (0, 0)
                         }
-                    }
+                    } else {
+                        (0, 0)
+                    };
 
                     let cmd = serde_json::json!({
                         "cmd": "SET_ACTIVITY",
@@ -446,6 +508,8 @@ fn rpc_worker_loop() {
                         state,
                         lyric_sent,
                         large_img_val.unwrap_or_else(|| "telfity_logo".to_string()),
+                        discord_start_ts,
+                        discord_end_ts,
                     )
                 };
 
@@ -454,11 +518,29 @@ fn rpc_worker_loop() {
                 continue;
             }
 
+            let ipc_t0 = Instant::now();
             if let Err(e) = send_ipc_frame(pipe, 1, &activity_json) {
                 let err_s = e.to_string();
+                let ipc_send_ms = ipc_t0.elapsed().as_millis() as u64;
                 crate::native_audio::log_audio(&format!(
-                    "[DISCORD_RPC_DEBUG] client_id_used={} enabled_in_settings={} pipe_found='{}' connect_status=disconnected last_error='{}' update_reason={}",
-                    DISCORD_CLIENT_ID, payload.enabled, pipe_path, err_s, payload.reason
+                    "[DISCORD_LYRICS_SYNC_DEBUG] track_id='{}' telfi_pos_ms={} lookahead_ms={} eval_pos_ms={} lrc_offset_tag_ms={} user_offset_ms={} playback_rate={:.2} active_line_in_telfi='{}' line_sent_to_discord='{}' line_start_ms={} line_end_ms={} remaining_ms={} cooldown_left_ms={} ipc_send_ms={} discord_start_ts={} discord_end_ts={} rate_limited_or_err='{}'",
+                    payload.track_id,
+                    payload.telfi_pos_ms,
+                    payload.lookahead_ms,
+                    payload.eval_pos_ms,
+                    payload.lrc_offset_tag_ms,
+                    payload.user_offset_ms,
+                    payload.playback_rate,
+                    payload.active_line_in_telfi.as_deref().unwrap_or("none"),
+                    lyric_dbg,
+                    payload.line_start_ms,
+                    payload.line_end_ms,
+                    payload.remaining_ms,
+                    cooldown_left_ms,
+                    ipc_send_ms,
+                    discord_start_ts,
+                    discord_end_ts,
+                    err_s
                 ));
                 pipe_opt = None;
                 next_connect_at = Instant::now() + Duration::from_secs(3);
@@ -478,18 +560,40 @@ fn rpc_worker_loop() {
 
             let mut ack_err = "none".to_string();
             if let Ok((_, resp_body)) = read_ipc_frame(pipe) {
-                if resp_body.contains("\"evt\":\"ERROR\"") || resp_body.contains("rate_limit") {
+                let low = resp_body.to_ascii_lowercase();
+                if low.contains("\"evt\":\"error\"") || low.contains("rate_limit") {
                     ack_err = resp_body.clone();
-                    lyric_cooldown_ms = (lyric_cooldown_ms + 3000).min(15000);
-                } else if lyric_cooldown_ms > 3500 {
-                    lyric_cooldown_ms = 3500;
+                    lyric_cooldown_ms = (lyric_cooldown_ms + 1500).clamp(4000, 6000);
+                } else if lyric_cooldown_ms > 2200 {
+                    lyric_cooldown_ms = lyric_cooldown_ms.saturating_sub(400).max(2200);
                 }
             }
+            let ipc_send_ms = ipc_t0.elapsed().as_millis() as u64;
 
             last_sent_seq = seq_now;
             last_sent_at = Instant::now();
             last_sent_key = dedup_key;
 
+            crate::native_audio::log_audio(&format!(
+                "[DISCORD_LYRICS_SYNC_DEBUG] track_id='{}' telfi_pos_ms={} lookahead_ms={} eval_pos_ms={} lrc_offset_tag_ms={} user_offset_ms={} playback_rate={:.2} active_line_in_telfi='{}' line_sent_to_discord='{}' line_start_ms={} line_end_ms={} remaining_ms={} cooldown_left_ms={} ipc_send_ms={} discord_start_ts={} discord_end_ts={} rate_limited_or_err='{}'",
+                payload.track_id,
+                payload.telfi_pos_ms,
+                payload.lookahead_ms,
+                payload.eval_pos_ms,
+                payload.lrc_offset_tag_ms,
+                payload.user_offset_ms,
+                payload.playback_rate,
+                payload.active_line_in_telfi.as_deref().unwrap_or("none"),
+                lyric_dbg,
+                payload.line_start_ms,
+                payload.line_end_ms,
+                payload.remaining_ms,
+                cooldown_left_ms,
+                ipc_send_ms,
+                discord_start_ts,
+                discord_end_ts,
+                ack_err
+            ));
             crate::native_audio::log_audio(&format!(
                 "[DISCORD_RPC_DEBUG] client_id_used={} enabled_in_settings={} pipe_found='{}' connect_status=ok last_error='{}' payload_sent=(activity_type=Listening details='{}' state='{}' timestamps={} large_image='{}') lyrics_line_sent='{}' update_reason={}",
                 DISCORD_CLIENT_ID,

@@ -2372,6 +2372,7 @@ struct PersistedRustState {
     autostart_enabled: Option<bool>,
     discord_rpc_enabled: Option<bool>,
     discord_live_lyrics_enabled: Option<bool>,
+    discord_lyrics_lookahead_ms: Option<i64>,
     gaming_perf_mode: Option<bool>,
     animated_covers: Option<bool>,
     ui_sounds_enabled: Option<bool>,
@@ -2981,7 +2982,7 @@ fn builtin_patch_notes_entry() -> updater::ReleaseNotesEntry {
         version: RUST_VERSION.to_string(),
         title: format!("Teltify v{} · Notas del parche", RUST_VERSION),
         published_at: "2026-12-24".to_string(),
-        body_markdown: "## Novedades de Teltify v1.8.4\n- **modo Telfi y color dinámico**: eliminado el recuadro oscuro rectangular detrás de las letras y corregida la transición de color de fondo para adaptarse a cada canción.\n- **Dock reproductor y Joyas para ti**: dock inferior sólido sin solaparse con `Joyas para ti` ni renderizar en negro, más portadas oficiales de álbum.\n- **Controles rápidos**: pausa/reanudación con `Espacio` fuera de cuadros de texto y apertura instantánea de la Isla Dinámica al primer clic.\n- **Discord Rich Presence**: integración en vivo (`Escuchando Telfity`) con letras sincronizadas línea a línea y ajustes en `Ajustes -> Discord`.".to_string(),
+        body_markdown: "## Novedades de Teltify v1.8.5\n- **Inicio (`Joyas para ti` y `Hecho para ti`)**: corregido el recorte y el orden de capas para que las portadas no invadan el reproductor inferior.\n- **Dock Liquid Glass**: eliminado el fondo negro plano del reproductor inferior y aplicado cristal translúcido tintado por la canción actual con brillo especular y contraste nítido.\n- **Discord Rich Presence**: sincronización exacta de letras en vivo con el reloj de `modo Telfi`, deslizador **`Adelanto letras Discord`** en `Ajustes -> Discord`, envío inmediato al hacer *seek*/pausa/cambio de velocidad y barra de tiempo ajustada.".to_string(),
     }
 }
 
@@ -6517,6 +6518,7 @@ enum Message {
     ToggleAutostart(bool),
     ToggleDiscordRpc(bool),
     ToggleDiscordLiveLyrics(bool),
+    SetDiscordLyricsLookaheadMs(i64),
     ReconnectDiscordRpc,
     ToggleGamingPerfMode(bool),
     ToggleAnimatedCovers(bool),
@@ -6870,6 +6872,7 @@ struct TeltifyNative {
     autostart_enabled: bool,
     discord_rpc_enabled: bool,
     discord_live_lyrics_enabled: bool,
+    discord_lyrics_lookahead_ms: i64,
     discord_last_lyric_idx: Option<usize>,
     gaming_perf_mode: bool,
     animated_covers: bool,
@@ -7515,6 +7518,7 @@ impl TeltifyNative {
             autostart_enabled: saved.autostart_enabled.unwrap_or(false),
             discord_rpc_enabled: saved.discord_rpc_enabled.unwrap_or(true),
             discord_live_lyrics_enabled: saved.discord_live_lyrics_enabled.unwrap_or(true),
+            discord_lyrics_lookahead_ms: saved.discord_lyrics_lookahead_ms.unwrap_or(450).clamp(-1500, 1500),
             discord_last_lyric_idx: None,
             gaming_perf_mode: saved.gaming_perf_mode.unwrap_or(false),
             animated_covers: saved.animated_covers.unwrap_or(true),
@@ -7920,6 +7924,7 @@ impl TeltifyNative {
             autostart_enabled: Some(self.autostart_enabled),
             discord_rpc_enabled: Some(self.discord_rpc_enabled),
             discord_live_lyrics_enabled: Some(self.discord_live_lyrics_enabled),
+            discord_lyrics_lookahead_ms: Some(self.discord_lyrics_lookahead_ms),
             gaming_perf_mode: Some(self.gaming_perf_mode),
             animated_covers: Some(self.animated_covers),
             ui_sounds_enabled: Some(self.ui_sounds_enabled),
@@ -9748,47 +9753,184 @@ impl TeltifyNative {
         Task::batch(tasks)
     }
 
-    fn current_discord_lyric_line(&self) -> (Option<usize>, Option<String>) {
-        if !self.discord_live_lyrics_enabled {
-            return (None, None);
+    fn telfi_interpolated_pos_ms(&self) -> u64 {
+        if self.is_playing && !is_lyrics_perf_verify() {
+            self.lyrics_display_pos_ms.max(0.0).round() as u64
+        } else {
+            self.pos_ms
         }
-        let Some(ref lyr) = self.lyrics else {
-            return (None, None);
-        };
-        if !lyr.synced || lyr.lines.is_empty() {
-            return (None, None);
-        }
+    }
+
+    fn current_discord_lyric_eval(
+        &self,
+    ) -> (
+        Option<usize>,
+        Option<String>,
+        Option<String>,
+        u64,
+        u64,
+        i64,
+        i64,
+        u64,
+        u64,
+        u64,
+    ) {
+        let telfi_pos_ms = self.telfi_interpolated_pos_ms();
         let tid = self.active_track.as_ref().map(|t| t.id.as_str()).unwrap_or("");
         let user_off = self.telfi_track_sync_offsets.get(tid).copied().unwrap_or(0);
-        let eff_ms = ((self.pos_ms as i64) + lyr.lrc_offset_tag_ms + user_off).max(0) as u64;
-        if let Some(idx) = lyr.lines.iter().rposition(|l| l.time_ms <= eff_ms + 180) {
-            let line = &lyr.lines[idx];
-            if line.text.trim().is_empty() {
-                return (Some(idx), Some("♪ Instrumental".to_string()));
-            }
-            if let Some(next_l) = lyr.lines.get(idx + 1) {
-                if next_l.time_ms.saturating_sub(line.time_ms) > 4000
-                    && eff_ms.saturating_sub(line.time_ms) > 4000
-                {
-                    return (Some(idx), Some("♪ Instrumental".to_string()));
-                }
-            }
-            return (Some(idx), Some(line.text.clone()));
+        let dur_ms = self
+            .duration_ms
+            .max(self.active_track.as_ref().map(|t| t.duration_ms).unwrap_or(0));
+
+        if !self.discord_live_lyrics_enabled {
+            return (
+                None,
+                None,
+                None,
+                telfi_pos_ms,
+                telfi_pos_ms,
+                0,
+                user_off,
+                0,
+                0,
+                0,
+            );
         }
-        (None, Some("♪ Instrumental".to_string()))
+        let Some(ref lyr) = self.lyrics else {
+            return (
+                None,
+                None,
+                None,
+                telfi_pos_ms,
+                telfi_pos_ms,
+                0,
+                user_off,
+                0,
+                0,
+                0,
+            );
+        };
+        if !lyr.synced || lyr.lines.is_empty() {
+            return (
+                None,
+                None,
+                None,
+                telfi_pos_ms,
+                telfi_pos_ms,
+                lyr.lrc_offset_tag_ms,
+                user_off,
+                0,
+                0,
+                0,
+            );
+        }
+
+        let active_eval_ms =
+            ((telfi_pos_ms as i64) + lyr.lrc_offset_tag_ms + user_off + 220).max(0) as u64;
+        let active_line_in_telfi = lyr
+            .lines
+            .iter()
+            .rposition(|l| l.time_ms <= active_eval_ms)
+            .and_then(|i| {
+                let txt = lyr.lines[i].text.trim();
+                if txt.is_empty() {
+                    Some("♪ Instrumental".to_string())
+                } else {
+                    Some(txt.to_string())
+                }
+            });
+
+        let eval_pos_ms =
+            ((telfi_pos_ms as i64) + lyr.lrc_offset_tag_ms + user_off + self.discord_lyrics_lookahead_ms)
+                .max(0) as u64;
+
+        let line_text_at = |idx: usize, pos: u64| -> (String, u64, u64, u64) {
+            let line = &lyr.lines[idx];
+            let l_start = line.time_ms;
+            let l_end = lyr
+                .lines
+                .get(idx + 1)
+                .map(|n| n.time_ms)
+                .unwrap_or_else(|| dur_ms.max(l_start.saturating_add(4000)));
+            let rem = l_end.saturating_sub(pos);
+            let txt = if line.text.trim().is_empty() {
+                "♪ Instrumental".to_string()
+            } else if lyr
+                .lines
+                .get(idx + 1)
+                .map(|n| n.time_ms.saturating_sub(l_start) > 4000 && pos.saturating_sub(l_start) > 4000)
+                .unwrap_or(false)
+            {
+                "♪ Instrumental".to_string()
+            } else {
+                line.text.clone()
+            };
+            (txt, l_start, l_end, rem)
+        };
+
+        if let Some(mut idx) = lyr.lines.iter().rposition(|l| l.time_ms <= eval_pos_ms) {
+            let (mut txt, mut l_start, mut l_end, mut rem) = line_text_at(idx, eval_pos_ms);
+            // Never send a line that has < 900 ms left before the next line; jump to the next line
+            if rem < 900 && idx + 1 < lyr.lines.len() {
+                idx += 1;
+                let next_res = line_text_at(idx, eval_pos_ms);
+                txt = next_res.0;
+                l_start = next_res.1;
+                l_end = next_res.2;
+                rem = next_res.3;
+            }
+            return (
+                Some(idx),
+                Some(txt),
+                active_line_in_telfi,
+                telfi_pos_ms,
+                eval_pos_ms,
+                lyr.lrc_offset_tag_ms,
+                user_off,
+                l_start,
+                l_end,
+                rem,
+            );
+        }
+
+        let first_start = lyr.lines.first().map(|l| l.time_ms).unwrap_or(0);
+        let rem = first_start.saturating_sub(eval_pos_ms);
+        (
+            None,
+            Some("♪ Instrumental".to_string()),
+            active_line_in_telfi,
+            telfi_pos_ms,
+            eval_pos_ms,
+            lyr.lrc_offset_tag_ms,
+            user_off,
+            0,
+            first_start,
+            rem,
+        )
     }
 
     fn sync_discord_presence(&mut self, reason: &str) {
         if !self.discord_rpc_enabled {
             discord_rpc::update_presence(discord_rpc::DiscordPresencePayload {
+                track_id: String::new(),
                 title: String::new(),
                 artist: String::new(),
                 album: String::new(),
                 cover_url: None,
                 lyric_line: None,
+                active_line_in_telfi: None,
                 is_playing: false,
                 pos_ms: 0,
                 duration_ms: 0,
+                playback_rate: self.playback_rate,
+                telfi_pos_ms: 0,
+                lookahead_ms: self.discord_lyrics_lookahead_ms,
+                eval_pos_ms: 0,
+                lrc_offset_tag_ms: 0,
+                user_offset_ms: 0,
+                line_start_ms: 0,
+                line_end_ms: 0,
+                remaining_ms: 0,
                 enabled: false,
                 live_lyrics_enabled: false,
                 reason: reason.to_string(),
@@ -9796,32 +9938,65 @@ impl TeltifyNative {
             return;
         }
         if let Some(ref tr) = self.active_track {
-            let (l_idx, l_txt) = self.current_discord_lyric_line();
+            let (
+                l_idx,
+                l_txt,
+                active_line_in_telfi,
+                telfi_pos_ms,
+                eval_pos_ms,
+                lrc_offset_tag_ms,
+                user_offset_ms,
+                line_start_ms,
+                line_end_ms,
+                remaining_ms,
+            ) = self.current_discord_lyric_eval();
             self.discord_last_lyric_idx = l_idx;
             let cov = tr.cover_url.as_deref().map(upgrade_cover_url_hd);
             discord_rpc::update_presence(discord_rpc::DiscordPresencePayload {
+                track_id: tr.id.clone(),
                 title: clean_display_text(&tr.title),
                 artist: clean_display_text(&tr.artist),
                 album: clean_display_text(&tr.album),
                 cover_url: cov,
                 lyric_line: l_txt,
+                active_line_in_telfi,
                 is_playing: self.is_playing,
                 pos_ms: self.pos_ms,
                 duration_ms: self.duration_ms.max(tr.duration_ms),
+                playback_rate: self.playback_rate,
+                telfi_pos_ms,
+                lookahead_ms: self.discord_lyrics_lookahead_ms,
+                eval_pos_ms,
+                lrc_offset_tag_ms,
+                user_offset_ms,
+                line_start_ms,
+                line_end_ms,
+                remaining_ms,
                 enabled: true,
                 live_lyrics_enabled: self.discord_live_lyrics_enabled,
                 reason: reason.to_string(),
             });
         } else {
             discord_rpc::update_presence(discord_rpc::DiscordPresencePayload {
+                track_id: String::new(),
                 title: String::new(),
                 artist: String::new(),
                 album: String::new(),
                 cover_url: None,
                 lyric_line: None,
+                active_line_in_telfi: None,
                 is_playing: false,
                 pos_ms: 0,
                 duration_ms: 0,
+                playback_rate: self.playback_rate,
+                telfi_pos_ms: 0,
+                lookahead_ms: self.discord_lyrics_lookahead_ms,
+                eval_pos_ms: 0,
+                lrc_offset_tag_ms: 0,
+                user_offset_ms: 0,
+                line_start_ms: 0,
+                line_end_ms: 0,
+                remaining_ms: 0,
                 enabled: true,
                 live_lyrics_enabled: false,
                 reason: reason.to_string(),
@@ -10020,7 +10195,7 @@ impl TeltifyNative {
                     }
                 }
                 if self.discord_rpc_enabled && self.discord_live_lyrics_enabled && self.is_playing && self.active_track.is_some() {
-                    let (cur_idx, _) = self.current_discord_lyric_line();
+                    let (cur_idx, _, _, _, _, _, _, _, _, _) = self.current_discord_lyric_eval();
                     if cur_idx != self.discord_last_lyric_idx {
                         self.sync_discord_presence("lyric_line");
                     }
@@ -15152,10 +15327,12 @@ impl TeltifyNative {
                     self.speed_mode = PlaybackSpeedMode::SlowedReverb;
                     self.playback_rate = 0.85;
                     self.audio.set_speed(0.85);
+                    self.sync_discord_presence("playback_rate");
                 } else if self.speed_mode == PlaybackSpeedMode::SlowedReverb {
                     self.speed_mode = PlaybackSpeedMode::Normal;
                     self.playback_rate = 1.0;
                     self.audio.set_speed(1.0);
+                    self.sync_discord_presence("playback_rate");
                 }
                 self.persist();
                 Task::none()
@@ -16505,6 +16682,12 @@ impl TeltifyNative {
                 self.sync_discord_presence("toggle_lyrics");
                 Task::none()
             }
+            Message::SetDiscordLyricsLookaheadMs(ms) => {
+                self.discord_lyrics_lookahead_ms = ms.clamp(-1500, 1500);
+                self.persist();
+                self.sync_discord_presence("lookahead_change");
+                Task::none()
+            }
             Message::ReconnectDiscordRpc => {
                 discord_rpc::reconnect();
                 self.sync_discord_presence("reconnect");
@@ -16595,6 +16778,7 @@ impl TeltifyNative {
                 self.speed_mode = self.speed_mode.next();
                 self.playback_rate = self.speed_mode.rate();
                 self.audio.set_speed(self.playback_rate);
+                self.sync_discord_presence("playback_rate");
                 self.reverb_enabled = self.speed_mode == PlaybackSpeedMode::SlowedReverb;
                 if self.reverb_enabled {
                     self.dsp.spatial = SpatialEffect::ConcertHall;
@@ -16623,6 +16807,7 @@ impl TeltifyNative {
                     PlaybackSpeedMode::SpeedUp
                 };
                 self.audio.set_speed(self.playback_rate);
+                self.sync_discord_presence("playback_rate");
                 if self.jam_code.is_some() && !self.jam_applying_remote {
                     self.publish_jam_state("rate_change");
                 }
@@ -18938,8 +19123,7 @@ impl TeltifyNative {
                                 column![
                                     container(self.render_cover(&tr.cover_url, card_cover_sz, 12.0))
                                         .width(Length::Fill)
-                                        .align_x(Alignment::Center)
-                                        .clip(true),
+                                        .align_x(Alignment::Center),
                                     text(t_trunc).size(13.0).color(Color::WHITE).wrapping(iced::widget::text::Wrapping::None),
                                 ]
                                 .spacing(8),
@@ -19116,8 +19300,7 @@ impl TeltifyNative {
                             stack![
                                 container(self.render_cover(&tr.cover_url, card_cover_sz, 12.0))
                                     .width(Length::Fill)
-                                    .align_x(Alignment::Center)
-                                    .clip(true),
+                                    .align_x(Alignment::Center),
                                 play_badge,
                             ]
                             .into()
@@ -19125,7 +19308,6 @@ impl TeltifyNative {
                             container(self.render_cover(&tr.cover_url, card_cover_sz, 12.0))
                                 .width(Length::Fill)
                                 .align_x(Alignment::Center)
-                                .clip(true)
                                 .into()
                         };
                         let gcard = container(
@@ -19183,6 +19365,31 @@ impl TeltifyNative {
                     }
                     for _ in gems_cards.len()..n_cards {
                         gems_row = gems_row.push(Space::with_width(Length::Fill));
+                    }
+                    {
+                        static LAST_HOME_CLIP_LOG_MS: std::sync::atomic::AtomicU64 =
+                            std::sync::atomic::AtomicU64::new(0);
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
+                        let prev = LAST_HOME_CLIP_LOG_MS.load(std::sync::atomic::Ordering::Relaxed);
+                        if now_ms.saturating_sub(prev) > 5000
+                            && LAST_HOME_CLIP_LOG_MS
+                                .compare_exchange(
+                                    prev,
+                                    now_ms,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                )
+                                .is_ok()
+                        {
+                            native_audio::log_audio(&format!(
+                                "[HOME_CLIP_DEBUG] gems_cards={} card_cover_sz={:.1} dock_reserved_h=92.0 nested_cover_clip=false dock_layer_order=top_stack_clip",
+                                gems_cards.len(),
+                                card_cover_sz
+                            ));
+                        }
                     }
                     col = col.push(
                         column![
@@ -23026,6 +23233,32 @@ impl TeltifyNative {
                 toggle_row("Mostrar en Discord (Rich Presence)", "Muestra \"Escuchando Teltify\" con carátula y tiempo real", self.discord_rpc_enabled, Message::ToggleDiscordRpc(!self.discord_rpc_enabled)),
                 toggle_row("Mostrar letras en vivo en Discord", "Actualiza la línea cantada en tu perfil estilo Statusify", self.discord_live_lyrics_enabled, Message::ToggleDiscordLiveLyrics(!self.discord_live_lyrics_enabled)),
                 {
+                    let look_s = (self.discord_lyrics_lookahead_ms as f32) / 1000.0;
+                    let look_txt = if self.discord_lyrics_lookahead_ms > 0 {
+                        format!("+{:.2} s", look_s)
+                    } else {
+                        format!("{:.2} s", look_s)
+                    };
+                    row![
+                        column![
+                            text("Adelanto letras Discord").size(14).color(Color::WHITE),
+                            text("Compensa la latencia IPC de Discord (-1.5 s a +1.5 s)").size(11.5).color(self.ui.text_secondary()),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        slider(-1500.0..=1500.0, self.discord_lyrics_lookahead_ms as f32, |v| {
+                            let snapped = ((v / 50.0).round() as i64) * 50;
+                            Message::SetDiscordLyricsLookaheadMs(snapped)
+                        })
+                        .step(50.0)
+                        .style(accent_slider_style(&self.ui))
+                        .width(Length::Fixed(160.0)),
+                        text(look_txt).size(12.0).color(self.ui.accent()).width(Length::Fixed(52.0)),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+                },
+                {
                     let d_stat = discord_rpc::get_status();
                     let status_col = if d_stat.connected {
                         Color::from_rgb8(52, 211, 153)
@@ -23312,7 +23545,7 @@ impl TeltifyNative {
                         .size(11.5)
                         .font(tabular_font)
                         .wrapping(iced::widget::text::Wrapping::None)
-                        .color(self.ui.text_secondary()),
+                        .color(Color::from_rgba8(255, 255, 255, 0.74)),
                 )
                 .width(Length::Shrink),
                 slider(0.0..=max_ms, cur_ms, Message::SeekChanged)
@@ -23324,7 +23557,7 @@ impl TeltifyNative {
                         .size(11.5)
                         .font(tabular_font)
                         .wrapping(iced::widget::text::Wrapping::None)
-                        .color(self.ui.text_secondary()),
+                        .color(Color::from_rgba8(255, 255, 255, 0.74)),
                 )
                 .width(Length::Shrink),
             ]
@@ -23465,7 +23698,7 @@ impl TeltifyNative {
         .align_x(Alignment::End);
 
         let bar_content = container(
-            row![left, center_box, Space::with_width(18.0), right_box]
+            row![left, center_box, Space::with_width(22.0), right_box]
                 .spacing(12)
                 .align_y(Alignment::Center),
         )
@@ -23473,16 +23706,73 @@ impl TeltifyNative {
         .height(Length::Fixed(78.0))
         .padding([6, 16]);
 
-        let bar_el: Element<'_, Message> = bar_content
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgba8(18, 22, 34, 0.95))),
+        let c_acc = if self.active_track.is_some() {
+            self.telfi_display_accent()
+        } else {
+            self.ui.accent()
+        };
+        let mix = |base: f32, acc: f32| -> f32 { (base * 0.78 + acc * 0.22).clamp(0.0, 1.0) };
+        let glass_top = Color::from_rgba(
+            mix(28.0 / 255.0, c_acc.r),
+            mix(32.0 / 255.0, c_acc.g),
+            mix(44.0 / 255.0, c_acc.b),
+            0.54,
+        );
+        let glass_mid = Color::from_rgba(
+            mix(22.0 / 255.0, c_acc.r),
+            mix(24.0 / 255.0, c_acc.g),
+            mix(34.0 / 255.0, c_acc.b),
+            0.50,
+        );
+        let glass_bot = Color::from_rgba(
+            mix(16.0 / 255.0, c_acc.r),
+            mix(18.0 / 255.0, c_acc.g),
+            mix(26.0 / 255.0, c_acc.b),
+            0.56,
+        );
+        let glass_grad = iced::gradient::Linear::new(std::f32::consts::PI)
+            .add_stop(0.0, glass_top)
+            .add_stop(0.5, glass_mid)
+            .add_stop(1.0, glass_bot);
+
+        let top_highlight = container(Space::new(Length::Fill, Length::Fixed(12.0)))
+            .width(Length::Fill)
+            .height(Length::Fixed(12.0))
+            .style(|_| {
+                let hi_grad = iced::gradient::Linear::new(std::f32::consts::PI)
+                    .add_stop(0.0, Color::from_rgba8(255, 255, 255, 0.26))
+                    .add_stop(1.0, Color::from_rgba8(255, 255, 255, 0.0));
+                container::Style {
+                    background: Some(Background::Gradient(iced::Gradient::Linear(hi_grad))),
+                    border: Border {
+                        radius: iced::border::Radius {
+                            top_left: 18.0,
+                            top_right: 18.0,
+                            bottom_right: 0.0,
+                            bottom_left: 0.0,
+                        },
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            });
+
+        let bar_el: Element<'_, Message> = container(stack![top_highlight, bar_content])
+            .width(Length::Fill)
+            .height(Length::Fixed(78.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Gradient(iced::Gradient::Linear(glass_grad))),
                 border: Border {
-                    color: Color::from_rgba8(255, 255, 255, 0.12),
+                    color: Color::from_rgba8(255, 255, 255, 0.19),
                     width: 1.0,
                     radius: Radius::from(18.0),
                 },
-                shadow: iced::Shadow::default(),
-                text_color: Some(self.ui.text_primary()),
+                shadow: iced::Shadow {
+                    color: Color::from_rgba8(0, 0, 0, 0.28),
+                    offset: iced::Vector::new(0.0, -4.0),
+                    blur_radius: 18.0,
+                },
+                text_color: Some(Color::from_rgba8(255, 255, 255, 0.95)),
             })
             .into();
 
@@ -23490,7 +23780,7 @@ impl TeltifyNative {
             .width(Length::Fill)
             .padding(iced::Padding { top: 6.0, right: 10.0, bottom: 8.0, left: 10.0 })
             .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgba8(11, 14, 22, 0.98))),
+                background: None,
                 ..Default::default()
             })
             .into()
@@ -26219,16 +26509,25 @@ impl TeltifyNative {
                 left: 0.0,
             }),
             container(body_row).padding([6, 10]).height(Length::Fill).clip(true),
+            Space::with_height(92.0),
+        ]
+        .spacing(4);
+
+        let dock_layer = container(
             container(self.view_player_bar())
+                .width(Length::Fill)
                 .height(Length::Shrink)
                 .padding(iced::Padding {
                     top: stagger_y(0.36),
                     right: 0.0,
                     bottom: 0.0,
                     left: 0.0,
-                }),
-        ]
-        .spacing(4);
+                })
+                .clip(true),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Vertical::Bottom);
 
         let bg_box = container(Space::new(Length::Fill, Length::Fill))
             .width(Length::Fill)
@@ -26257,10 +26556,15 @@ impl TeltifyNative {
             return self.view_fullscreen_lyrics(cover_bg_opt);
         }
 
-        let fg_box = container(root_col)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([0, 0]);
+        let fg_box = stack![
+            container(root_col)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([0, 0]),
+            dock_layer,
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
         let base: Element<'_, Message> = if self.active_track.is_some()
             && !self.ui.ultra_transparent

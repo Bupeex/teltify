@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.8.5",
+    "title": "Teltify v1.8.5 · Notas del parche",
+    "published_at": "2026-12-24",
+    "body_markdown": "## Novedades de Teltify v1.8.5\n- **Inicio (`Joyas para ti` y `Hecho para ti`)**: corregido el recorte y el orden de capas para que las portadas no invadan el reproductor inferior.\n- **Dock Liquid Glass**: eliminado el fondo negro plano del reproductor inferior y aplicado cristal translúcido tintado por la canción actual con brillo especular y contraste nítido.\n- **Discord Rich Presence**: sincronización exacta de letras en vivo con el reloj de `modo Telfi`, deslizador **`Adelanto letras Discord`** en `Ajustes -> Discord`, envío inmediato al hacer *seek*/pausa/cambio de velocidad y barra de tiempo ajustada."
+  },
+  {
     "version": "1.8.4",
     "title": "Teltify v1.8.4 · Notas del parche",
     "published_at": "2026-12-24",
