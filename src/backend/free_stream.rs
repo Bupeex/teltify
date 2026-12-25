@@ -1289,6 +1289,11 @@ fn gif_cache() -> &'static Mutex<HashMap<String, (Option<String>, Instant)>> {
 
 static YTDLP_ONEDIR_UPGRADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub fn is_ytdlp_installed() -> bool {
+    let dir = config::app_data_dir().join("tools");
+    dir.join("yt-dlp_dir").join("yt-dlp.exe").exists() || dir.join("yt-dlp.exe").exists()
+}
+
 pub fn ytdlp_exe_path() -> PathBuf {
     let dir = config::app_data_dir().join("tools");
     let _ = std::fs::create_dir_all(&dir);

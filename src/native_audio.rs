@@ -49,6 +49,7 @@ pub fn init_audio_log() {
     log_audio("=== NEW SESSION ===");
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SpatialEffect {
     Normal,
@@ -58,6 +59,7 @@ pub enum SpatialEffect {
     Surround8D,
 }
 
+#[allow(dead_code)]
 impl SpatialEffect {
     pub fn label(self) -> &'static str {
         match self {

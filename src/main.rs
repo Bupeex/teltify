@@ -1069,196 +1069,6 @@ impl<Message> canvas::Program<Message> for HollowClockCanvas {
     }
 }
 
-struct SpatialPanel3D {
-    accent: Color,
-    neon_enabled: bool,
-    ultra_light: bool,
-    swing_t: f32,
-    parallax_x: f32,
-}
-
-impl<Message> canvas::Program<Message> for SpatialPanel3D {
-    type State = ();
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &iced::Renderer,
-        _theme: &iced::Theme,
-        bounds: iced::Rectangle,
-        _cursor: iced::mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let w = bounds.width;
-        let h = bounds.height;
-        if w < 12.0 || h < 12.0 {
-            return vec![frame.into_geometry()];
-        }
-        let tilted_panel_path = |x0: f32, y0: f32, x1: f32, y1: f32, taper: f32, r: f32| -> Path {
-            let rx0 = x0;
-            let ry0_l = y0;
-            let ry1_l = y1;
-            let ry0_r = y0 + taper;
-            let ry1_r = y1 - taper;
-            let dx = (x1 - rx0).max(1.0);
-            let dy_top = ry0_r - ry0_l;
-            let dy_bot = ry1_r - ry1_l;
-            let slope_top = dy_top / dx;
-            let slope_bot = dy_bot / dx;
-            Path::new(|b| {
-                b.move_to(iced::Point::new(rx0 + r, ry0_l + r * slope_top));
-                b.line_to(iced::Point::new(x1 - r, ry0_r - r * slope_top));
-                b.quadratic_curve_to(
-                    iced::Point::new(x1, ry0_r),
-                    iced::Point::new(x1, ry0_r + r),
-                );
-                b.line_to(iced::Point::new(x1, ry1_r - r));
-                b.quadratic_curve_to(
-                    iced::Point::new(x1, ry1_r),
-                    iced::Point::new(x1 - r, ry1_r - r * slope_bot),
-                );
-                b.line_to(iced::Point::new(rx0 + r, ry1_l + r * slope_bot));
-                b.quadratic_curve_to(
-                    iced::Point::new(rx0, ry1_l),
-                    iced::Point::new(rx0, ry1_l - r),
-                );
-                b.line_to(iced::Point::new(rx0, ry0_l + r));
-                b.quadratic_curve_to(
-                    iced::Point::new(rx0, ry0_l),
-                    iced::Point::new(rx0 + r, ry0_l + r * slope_top),
-                );
-                b.close();
-            })
-        };
-
-        let swing = self.swing_t.clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - swing).powi(3);
-        let slide_x = if self.ultra_light { 0.0 } else { -46.0 * (1.0 - ease) };
-        let inset = if self.ultra_light { 4.0 } else { 12.0 };
-        let x0 = (inset + slide_x).max(2.0);
-        let x1 = (w - inset - 4.0 + slide_x * 0.6).max(x0 + 20.0);
-        let y0 = inset;
-        let y1 = (h - inset - 4.0).max(y0 + 60.0);
-        let taper = if self.ultra_light {
-            0.0
-        } else {
-            (22.0 - 12.0 * ease + self.parallax_x).clamp(6.0, 24.0)
-        };
-        let r = 24.0;
-
-        if self.ultra_light {
-            let body = Path::rounded_rectangle(
-                iced::Point::new(x0, y0),
-                Size::new((x1 - x0).max(8.0), (y1 - y0).max(8.0)),
-                Radius::from(r),
-            );
-            frame.fill(&body, Color::from_rgba8(22, 25, 32, 0.94));
-            let rim_col = if self.neon_enabled {
-                Color { a: 0.48, ..self.accent }
-            } else {
-                Color::from_rgba8(255, 255, 255, 0.14)
-            };
-            frame.stroke(&body, Stroke::default().with_color(rim_col).with_width(1.0));
-            return vec![frame.into_geometry()];
-        }
-
-        // Sombra exterior suave detrás de la lámina 3D (sin oscurecer el interior)
-        for (ox, oy, alpha) in [(16.0, 20.0, 0.06), (10.0, 13.0, 0.09), (5.0, 7.0, 0.12)] {
-            let sh = tilted_panel_path(x0 + ox, y0 + oy, x1 + ox, y1 + oy, taper, r);
-            frame.fill(&sh, Color::from_rgba8(0, 0, 0, alpha));
-        }
-
-        // Canto lateral extruido 3D dibujado solo como borde (no rellena el interior de negro)
-        for (ex_x, ex_y, rim_a) in [(4.5, 3.8, 0.22), (2.5, 2.0, 0.30)] {
-            let slab = tilted_panel_path(x0 + ex_x, y0 + ex_y, x1 + ex_x, y1 + ex_y, taper, r);
-            let edge_col = if self.neon_enabled {
-                Color { a: rim_a * 0.9, ..self.accent }
-            } else {
-                Color::from_rgba8(18, 22, 32, rim_a)
-            };
-            frame.stroke(&slab, Stroke::default().with_color(edge_col).with_width(2.0));
-        }
-
-        // Cara frontal en Liquid Glass translúcido luminoso (deja ver el color/luz del fondo borroso)
-        let body = tilted_panel_path(x0, y0, x1, y1, taper, r);
-        frame.fill(&body, Color::from_rgba8(32, 36, 48, 0.28));
-        let glass_grad = canvas::Gradient::Linear(
-            canvas::gradient::Linear::new(
-                iced::Point::new(x0, y0),
-                iced::Point::new(x0, y1),
-            )
-            .add_stop(0.0, Color::from_rgba8(255, 255, 255, 0.15))
-            .add_stop(0.45, Color::from_rgba8(255, 255, 255, 0.03))
-            .add_stop(1.0, Color::from_rgba8(255, 255, 255, 0.0)),
-        );
-        frame.fill(&body, glass_grad);
-        frame.fill(
-            &body,
-            Color {
-                a: if self.neon_enabled { 0.12 } else { 0.05 },
-                ..self.accent
-            },
-        );
-
-        // Bisel especular fino de 1.1px
-        let rim_col = if self.neon_enabled {
-            Color { a: 0.58, ..self.accent }
-        } else {
-            Color::from_rgba8(255, 255, 255, 0.24)
-        };
-        frame.stroke(&body, Stroke::default().with_color(rim_col).with_width(1.15));
-
-        vec![frame.into_geometry()]
-    }
-}
-
-struct MiniSpectrum3D {
-    bars: [f32; 4],
-    accent: Color,
-    is_playing: bool,
-}
-
-impl<Message> canvas::Program<Message> for MiniSpectrum3D {
-    type State = ();
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &iced::Renderer,
-        _theme: &iced::Theme,
-        bounds: iced::Rectangle,
-        _cursor: iced::mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let w = bounds.width;
-        let h = bounds.height;
-        let bar_w = 2.6;
-        let gap = ((w - bar_w * 4.0) / 3.0).max(1.5);
-        for i in 0..4 {
-            let level = if self.is_playing {
-                self.bars[i].clamp(0.16, 1.0)
-            } else {
-                0.18
-            };
-            let bh = (h * level).max(2.5);
-            let x = (i as f32) * (bar_w + gap);
-            let y = h - bh;
-            let bar = Path::rounded_rectangle(
-                iced::Point::new(x, y),
-                Size::new(bar_w, bh),
-                Radius::from(1.5),
-            );
-            let col = if self.is_playing {
-                Color { a: 0.92, ..self.accent }
-            } else {
-                Color::from_rgba8(255, 255, 255, 0.36)
-            };
-            frame.fill(&bar, col);
-        }
-        vec![frame.into_geometry()]
-    }
-}
-
 fn load_window_icon() -> Option<window::Icon> {
     let img = image::load_from_memory(LOGO_BYTES).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
@@ -2267,19 +2077,13 @@ struct LyricReaction {
     created_at: String,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 struct FloatingLyricEmoji {
     emoji: String,
     label: String,
     started_at: Instant,
     lane: u8,
-}
-
-fn emoji_font() -> iced::Font {
-    iced::Font {
-        family: iced::font::Family::Name("Segoe UI Emoji"),
-        ..iced::Font::DEFAULT
-    }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -2380,6 +2184,7 @@ struct PersistedRustState {
     hide_activity: Option<bool>,
     minimize_on_close: Option<bool>,
     hide_taskbar_fullscreen: Option<bool>,
+    app_lang: Option<String>,
     volume_pct: Option<f32>,
     visualizer_style: Option<VisualizerStyle>,
     auto_check_updates: Option<bool>,
@@ -5353,7 +5158,16 @@ async fn dj_resolve_session(
             let seed_artist = if !seed_pool.is_empty() {
                 seed_pool[(variety_nonce as usize) % seed_pool.len()].clone()
             } else {
-                "Quevedo".to_string()
+                const GLOBAL_SEEDS: &[&str] = &[
+                    "Drake",
+                    "The Weeknd",
+                    "SZA",
+                    "Travis Scott",
+                    "Bryson Tiller",
+                    "Bad Bunny",
+                    "Quevedo",
+                ];
+                GLOBAL_SEEDS[(variety_nonce as usize) % GLOBAL_SEEDS.len()].to_string()
             };
             mood_reply = format!("He preparado una mezcla especial basada en {}. ¡A disfrutar!", seed_artist);
             if let Ok(prof) = free_stream::get_artist_profile(None, seed_artist.clone()).await {
@@ -6520,6 +6334,8 @@ enum Message {
     ToggleDiscordLiveLyrics(bool),
     SetDiscordLyricsLookaheadMs(i64),
     ReconnectDiscordRpc,
+    SetAppLang(String),
+    PollMediaKeys,
     ToggleGamingPerfMode(bool),
     ToggleAnimatedCovers(bool),
     ToggleUiSounds(bool),
@@ -6878,6 +6694,7 @@ struct TeltifyNative {
     animated_covers: bool,
     ui_sounds_enabled: bool,
     cinematic_animations: bool,
+    app_lang: String,
     immersive_entered_at: Instant,
     track_changed_at: Instant,
     cursor_norm: (f32, f32),
@@ -7658,6 +7475,7 @@ impl TeltifyNative {
             animated_covers: saved.animated_covers.unwrap_or(true),
             ui_sounds_enabled: saved.ui_sounds_enabled.unwrap_or(true),
             cinematic_animations: saved.cinematic_animations.unwrap_or(true),
+            app_lang: saved.app_lang.clone().unwrap_or_else(|| "es".to_string()),
             immersive_entered_at: Instant::now(),
             track_changed_at: Instant::now(),
             cursor_norm: (0.0, 0.0),
@@ -8028,7 +7846,8 @@ impl TeltifyNative {
             }
             _ => None,
         });
-        Subscription::batch([tick, closes, resizes, cursor])
+        let media_keys = iced::time::every(Duration::from_millis(90)).map(|_| Message::PollMediaKeys);
+        Subscription::batch([tick, media_keys, closes, resizes, cursor])
     }
 
     fn persist(&self) {
@@ -8063,6 +7882,7 @@ impl TeltifyNative {
             animated_covers: Some(self.animated_covers),
             ui_sounds_enabled: Some(self.ui_sounds_enabled),
             cinematic_animations: Some(self.cinematic_animations),
+            app_lang: Some(self.app_lang.clone()),
             hide_activity: Some(self.hide_activity),
             minimize_on_close: Some(self.minimize_on_close),
             hide_taskbar_fullscreen: Some(self.hide_taskbar_fullscreen),
@@ -9696,6 +9516,14 @@ impl TeltifyNative {
         None
     }
 
+    fn is_en(&self) -> bool {
+        self.app_lang == "en"
+    }
+
+    fn tr<'a>(&self, es: &'a str, en: &'a str) -> &'a str {
+        if self.is_en() { en } else { es }
+    }
+
     fn start_track(&mut self, mut track: TrackInfo, mut upcoming: Vec<TrackInfo>) -> Task<Message> {
         track.title = clean_display_text(&track.title);
         track.artist = clean_display_text(&track.artist);
@@ -9710,6 +9538,16 @@ impl TeltifyNative {
             self.artist_picker_open
         ));
         self.last_failed_track = None;
+        if !free_stream::is_ytdlp_installed() {
+            self.status_toast = Some(
+                self.tr(
+                    "Preparando motor de audio por primera vez...",
+                    "Preparing playback engine for the first time...",
+                )
+                .to_string(),
+            );
+            self.toast_set_at = Some(Instant::now());
+        }
         self.para_ti_plays_since_refresh = self.para_ti_plays_since_refresh.saturating_add(1);
         if self.para_ti_plays_since_refresh >= 4 {
             self.para_ti_dirty = true;
@@ -10323,6 +10161,16 @@ impl TeltifyNative {
                             self.status_toast = None;
                             self.toast_set_at = None;
                             self.last_failed_track = None;
+        if !free_stream::is_ytdlp_installed() {
+            self.status_toast = Some(
+                self.tr(
+                    "Preparando motor de audio por primera vez...",
+                    "Preparing playback engine for the first time...",
+                )
+                .to_string(),
+            );
+            self.toast_set_at = Some(Instant::now());
+        }
                         }
                     } else {
                         self.toast_set_at = Some(Instant::now());
@@ -12249,6 +12097,16 @@ impl TeltifyNative {
                 self.status_toast = None;
                 self.toast_set_at = None;
                 self.last_failed_track = None;
+        if !free_stream::is_ytdlp_installed() {
+            self.status_toast = Some(
+                self.tr(
+                    "Preparando motor de audio por primera vez...",
+                    "Preparing playback engine for the first time...",
+                )
+                .to_string(),
+            );
+            self.toast_set_at = Some(Instant::now());
+        }
                 Task::none()
             }
             Message::TogglePlay => {
@@ -16870,6 +16728,48 @@ impl TeltifyNative {
                 self.sync_discord_presence("reconnect");
                 Task::none()
             }
+            Message::SetAppLang(lang) => {
+                self.app_lang = if lang == "en" { "en".to_string() } else { "es".to_string() };
+                self.persist();
+                self.status_toast = Some(
+                    self.tr("Idioma cambiado a Español", "Language switched to English")
+                        .to_string(),
+                );
+                self.toast_set_at = Some(Instant::now());
+                Task::none()
+            }
+            Message::PollMediaKeys => {
+                #[cfg(target_os = "windows")]
+                {
+                    use std::sync::atomic::{AtomicBool, Ordering};
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{
+                        GetAsyncKeyState, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+                        VK_MEDIA_PREV_TRACK,
+                    };
+                    static PREV_PP: AtomicBool = AtomicBool::new(false);
+                    static PREV_NEXT: AtomicBool = AtomicBool::new(false);
+                    static PREV_BACK: AtomicBool = AtomicBool::new(false);
+                    let pp_down = unsafe { (GetAsyncKeyState(VK_MEDIA_PLAY_PAUSE.0 as i32) as u16 & 0x8000) != 0 };
+                    let next_down = unsafe { (GetAsyncKeyState(VK_MEDIA_NEXT_TRACK.0 as i32) as u16 & 0x8000) != 0 };
+                    let back_down = unsafe { (GetAsyncKeyState(VK_MEDIA_PREV_TRACK.0 as i32) as u16 & 0x8000) != 0 };
+                    if pp_down && !PREV_PP.swap(true, Ordering::Relaxed) {
+                        return self.update(Message::TogglePlay);
+                    } else if !pp_down {
+                        PREV_PP.store(false, Ordering::Relaxed);
+                    }
+                    if next_down && !PREV_NEXT.swap(true, Ordering::Relaxed) {
+                        return self.update(Message::NextTrack);
+                    } else if !next_down {
+                        PREV_NEXT.store(false, Ordering::Relaxed);
+                    }
+                    if back_down && !PREV_BACK.swap(true, Ordering::Relaxed) {
+                        return self.update(Message::PrevTrack);
+                    } else if !back_down {
+                        PREV_BACK.store(false, Ordering::Relaxed);
+                    }
+                }
+                Task::none()
+            }
             Message::ToggleGamingPerfMode(v) => {
                 self.gaming_perf_mode = v;
                 self.persist();
@@ -18942,13 +18842,13 @@ impl TeltifyNative {
             if is_compact {
                 Element::from(Space::new(0, 0))
             } else {
-                Element::from(text("BIBLIOTECA").size(10.5).color(self.ui.text_secondary()))
+                Element::from(text(self.tr("BIBLIOTECA", "LIBRARY")).size(10.5).color(self.ui.text_secondary()))
             },
-            nav_item(icons::home(ic(self.tab == NavTab::Home), 15.5), "Inicio".to_string(), Message::Nav(NavTab::Home), self.tab == NavTab::Home),
-            nav_item(icons::search(ic(self.tab == NavTab::Search), 15.5), "Buscar".to_string(), Message::Nav(NavTab::Search), self.tab == NavTab::Search),
-            nav_item(icons::library(ic(self.tab == NavTab::Library), 15.5), "Tu biblioteca".to_string(), Message::Nav(NavTab::Library), self.tab == NavTab::Library),
-            nav_item(icons::heart(ic(false), true, 15.0), format!("Me gusta ({})", self.liked_tracks.len()), Message::Nav(NavTab::Library), false),
-            nav_item(icons::disc(ic(false), 15.5), "Recientes".to_string(), Message::OpenLoopPlaylist, false),
+            nav_item(icons::home(ic(self.tab == NavTab::Home), 15.5), self.tr("Inicio", "Home").to_string(), Message::Nav(NavTab::Home), self.tab == NavTab::Home),
+            nav_item(icons::search(ic(self.tab == NavTab::Search), 15.5), self.tr("Buscar", "Search").to_string(), Message::Nav(NavTab::Search), self.tab == NavTab::Search),
+            nav_item(icons::library(ic(self.tab == NavTab::Library), 15.5), self.tr("Tu biblioteca", "Your Library").to_string(), Message::Nav(NavTab::Library), self.tab == NavTab::Library),
+            nav_item(icons::heart(ic(false), true, 15.0), format!("{} ({})", self.tr("Me gusta", "Liked Songs"), self.liked_tracks.len()), Message::Nav(NavTab::Library), false),
+            nav_item(icons::disc(ic(false), 15.5), self.tr("Recientes", "Recent").to_string(), Message::OpenLoopPlaylist, false),
         ]
         .spacing(4);
 
@@ -18958,7 +18858,7 @@ impl TeltifyNative {
             column![
                 Space::with_height(8),
                 row![
-                    text("GUARDADO").size(10.5).color(self.ui.text_secondary()).width(Length::Fill),
+                    text(self.tr("GUARDADO", "SAVED")).size(10.5).color(self.ui.text_secondary()).width(Length::Fill),
                     button(text("+").size(13).color(self.ui.text_secondary()))
                         .padding([2, 6])
                         .style(ghost_btn_style())
@@ -18972,9 +18872,9 @@ impl TeltifyNative {
         };
 
         let bottom_col = column![
-            nav_item(icons::wallpaper(ic(self.tab == NavTab::Wallpapers), 15.0), "Fondos".to_string(), Message::Nav(NavTab::Wallpapers), self.tab == NavTab::Wallpapers),
-            nav_item(icons::sliders(ic(self.tab == NavTab::Equalizer), 15.0), "Ecualizador".to_string(), Message::Nav(NavTab::Equalizer), self.tab == NavTab::Equalizer),
-            nav_item(icons::settings(ic(self.tab == NavTab::Settings), 15.5), "Ajustes".to_string(), Message::Nav(NavTab::Settings), self.tab == NavTab::Settings),
+            nav_item(icons::wallpaper(ic(self.tab == NavTab::Wallpapers), 15.0), self.tr("Fondos", "Wallpapers").to_string(), Message::Nav(NavTab::Wallpapers), self.tab == NavTab::Wallpapers),
+            nav_item(icons::sliders(ic(self.tab == NavTab::Equalizer), 15.0), self.tr("Ecualizador", "Equalizer").to_string(), Message::Nav(NavTab::Equalizer), self.tab == NavTab::Equalizer),
+            nav_item(icons::settings(ic(self.tab == NavTab::Settings), 15.5), self.tr("Ajustes", "Settings").to_string(), Message::Nav(NavTab::Settings), self.tab == NavTab::Settings),
         ]
         .spacing(3);
 
@@ -19293,9 +19193,9 @@ impl TeltifyNative {
                 );
             } else {
                 let section_title = if self.fav_artists.is_empty() {
-                    "Tendencias para ti"
+                    self.tr("Tendencias para ti", "Trending for you")
                 } else {
-                    "Hecho para ti"
+                    self.tr("Hecho para ti", "Made for you")
                 };
                 let n_cards = if self.window_width >= 1480.0 {
                     6
@@ -19444,7 +19344,7 @@ impl TeltifyNative {
                         container(
                             row![
                                 column![
-                                    text("Joyas para ti").size(16).color(Color::WHITE),
+                                    text(self.tr("Joyas para ti", "Hidden gems")).size(16).color(Color::WHITE),
                                     text("Elige 3 artistas para personalizar tus joyas.")
                                         .size(12)
                                         .color(self.ui.text_secondary()),
@@ -20389,7 +20289,7 @@ impl TeltifyNative {
         let Some(ref tr) = self.active_track else {
             return container(
                 column![
-                    text("Sin reproducción activa").size(22).color(self.ui.text_primary()),
+                    text(self.tr("Sin reproducción activa", "Nothing playing")).size(22).color(self.ui.text_primary()),
                     text("Elige una canción en Inicio o Buscar para empezar.").size(14).color(self.ui.text_secondary()),
                 ]
                 .spacing(8)
@@ -23442,10 +23342,30 @@ impl TeltifyNative {
 
         let integrations_card = container(
             column![
-                text("Integraciones, Rendimiento y Privacidad").size(16).color(Color::WHITE),
-                toggle_row("Iniciar Teltify con Windows", "Abre Teltify automáticamente al iniciar sesión en tu PC", self.autostart_enabled, Message::ToggleAutostart(!self.autostart_enabled)),
-                toggle_row("Mostrar en Discord (Rich Presence)", "Muestra \"Escuchando Teltify\" con carátula y tiempo real", self.discord_rpc_enabled, Message::ToggleDiscordRpc(!self.discord_rpc_enabled)),
-                toggle_row("Mostrar letras en vivo en Discord", "Actualiza la línea cantada en tu perfil estilo Statusify", self.discord_live_lyrics_enabled, Message::ToggleDiscordLiveLyrics(!self.discord_live_lyrics_enabled)),
+                text(self.tr("Integraciones, Rendimiento y Privacidad", "Integrations, Performance & Privacy")).size(16).color(Color::WHITE),
+                row![
+                    column![
+                        text(self.tr("Idioma de la aplicación", "App Language")).size(13).color(Color::WHITE),
+                        text(self.tr("Cambia los menús principales entre Español e Inglés", "Switch main menus between Spanish and English"))
+                            .size(11.5)
+                            .color(self.ui.text_secondary()),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    button(text("Español").size(12))
+                        .padding([6, 14])
+                        .style(pill_btn_style(&self.ui, !self.is_en()))
+                        .on_press(Message::SetAppLang("es".to_string())),
+                    button(text("English").size(12))
+                        .padding([6, 14])
+                        .style(pill_btn_style(&self.ui, self.is_en()))
+                        .on_press(Message::SetAppLang("en".to_string())),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                toggle_row(self.tr("Iniciar Teltify con Windows", "Launch Teltify on Windows startup"), self.tr("Abre Teltify automáticamente al iniciar sesión en tu PC", "Automatically open Teltify when signing in to your PC"), self.autostart_enabled, Message::ToggleAutostart(!self.autostart_enabled)),
+                toggle_row(self.tr("Mostrar en Discord (Rich Presence)", "Show on Discord (Rich Presence)"), self.tr("Muestra \"Escuchando Teltify\" con carátula y tiempo real", "Shows \"Listening to Teltify\" with cover art and live time"), self.discord_rpc_enabled, Message::ToggleDiscordRpc(!self.discord_rpc_enabled)),
+                toggle_row(self.tr("Mostrar letras en vivo en Discord", "Show live lyrics on Discord"), self.tr("Actualiza la línea cantada en tu perfil estilo Statusify", "Updates the current lyric line on your Discord profile"), self.discord_live_lyrics_enabled, Message::ToggleDiscordLiveLyrics(!self.discord_live_lyrics_enabled)),
                 {
                     let look_s = (self.discord_lyrics_lookahead_ms as f32) / 1000.0;
                     let look_txt = if self.discord_lyrics_lookahead_ms > 0 {
