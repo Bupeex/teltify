@@ -4593,7 +4593,7 @@ checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
 name = "teltify-native"
-version = "1.8.8"
+version = "1.8.9"
 dependencies = [
  "bytes",
  "dashmap",

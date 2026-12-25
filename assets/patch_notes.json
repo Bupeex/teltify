@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.8.9",
+    "title": "Teltify v1.8.9 · Notas del parche",
+    "published_at": "2026-12-25",
+    "body_markdown": "## Novedades de Teltify v1.8.9\n- **Joyas para ti y Portadas HD**: corregido el recorte gris de las portadas en `Joyas para ti` y mejorado el escalado HD (`1000×1000`).\n- **Biblioteca, Búsqueda y Radio**: buscador rápido dentro de playlists, historial visual en `Buscar`, botón `Radio` en el reproductor, píldora `AAC · 48 kHz` y códigos compartibles `teltify:mix:`.\n- **Modo Telfi**: atajos `←`/`→`, `↑`/`↓` y `L`, más toggles de Partículas, Vinilo, Letras Dual y notas personales por canción.\n- **Audio y Windows**: `Sleep Timer` con fade-out suave, `Auto-EQ`, `Smart Shuffle`, normalización de volumen y barra de progreso en el icono de la barra de tareas de Windows."
+  },
+  {
     "version": "1.8.8",
     "title": "Teltify v1.8.8 · Notas del parche",
     "published_at": "2026-12-25",
