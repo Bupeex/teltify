@@ -839,62 +839,33 @@ impl<Message> canvas::Program<Message> for AmbientBackdropCanvas {
         let max_c = acc.r.max(acc.g).max(acc.b);
         let min_c = acc.r.min(acc.g).min(acc.b);
         let is_mono = (max_c - min_c) < 0.14;
-        let mut strength = if self.tint_mode == 2 { 1.35 } else if self.tint_mode == 1 { 0.55 } else { 1.0 };
+        let mut strength: f32 = if self.tint_mode == 2 { 1.35 } else if self.tint_mode == 1 { 0.55 } else { 1.0 };
         if is_mono { strength *= 0.35; }
 
-        // 3 soft radial-like ambient halos (concentric translucent circles)
-        let halo_centers = [
-            (w * (0.28 + 0.03 * self.phase.sin()), h * (0.34 + 0.02 * self.phase.cos()), (w * 0.34).max(260.0), 0.11 * strength),
-            (w * (0.72 + 0.03 * (self.phase * 0.7).cos()), h * (0.46 + 0.025 * (self.phase * 0.8).sin()), (w * 0.38).max(280.0), 0.09 * strength),
-            (w * 0.50, h * 0.82, (w * 0.32).max(240.0), 0.07 * strength),
-        ];
-        for (cx, cy, max_r, base_a) in halo_centers {
-            let rings = 6usize;
-            for ring in 0..rings {
-                let frac = 1.0 - (ring as f32 / rings as f32);
-                let r = max_r * (0.25 + 0.75 * frac);
-                let a = (base_a / rings as f32) * (1.25 - frac * 0.45);
-                frame.fill(
-                    &Path::circle(iced::Point::new(cx, cy), r),
-                    Color { a: a.clamp(0.0, 0.22), ..acc },
-                );
-            }
-        }
+        // Smooth continuous Apple Music-style atmospheric gradient washes (no stepped concentric rings, no dots)
+        let shift_x = 0.5 + 0.18 * self.phase.sin();
+        let shift_y = 0.4 + 0.14 * (self.phase * 0.7).cos();
+        let wash1 = canvas::Gradient::Linear(
+            canvas::gradient::Linear::new(
+                iced::Point::new(w * (shift_x - 0.35), 0.0),
+                iced::Point::new(w * (shift_x + 0.35), h),
+            )
+            .add_stop(0.0, Color { a: (0.20 * strength).clamp(0.0, 0.28), ..acc })
+            .add_stop(0.55, Color { a: (0.06 * strength).clamp(0.0, 0.10), ..acc })
+            .add_stop(1.0, Color::from_rgba8(6, 9, 18, 0.32)),
+        );
+        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), wash1);
 
-        // Subtle slow-moving light motes (disabled in UltraLight / non-cinematic)
-        if self.show_particles {
-            let motes: [(f32, f32, f32, f32); 14] = [
-                (0.12, 0.22, 1.8, 0.22),
-                (0.21, 0.68, 2.2, 0.18),
-                (0.31, 0.42, 1.5, 0.24),
-                (0.41, 0.16, 2.0, 0.20),
-                (0.48, 0.76, 1.6, 0.19),
-                (0.56, 0.29, 2.4, 0.21),
-                (0.63, 0.61, 1.7, 0.22),
-                (0.71, 0.20, 2.1, 0.18),
-                (0.79, 0.48, 1.9, 0.25),
-                (0.86, 0.74, 2.3, 0.17),
-                (0.91, 0.31, 1.5, 0.20),
-                (0.16, 0.84, 1.8, 0.16),
-                (0.37, 0.88, 2.0, 0.18),
-                (0.68, 0.86, 1.6, 0.19),
-            ];
-            for (idx, (bx, by, rad, alpha)) in motes.iter().enumerate() {
-                let speed = 0.35 + (idx % 4) as f32 * 0.12;
-                let dx = (self.phase * speed + idx as f32 * 1.3).sin() * 14.0;
-                let dy = (self.phase * speed * 0.8 + idx as f32 * 0.9).cos() * 10.0;
-                let px = bx * w + dx;
-                let py = by * h + dy;
-                frame.fill(
-                    &Path::circle(iced::Point::new(px, py), rad * 2.2),
-                    Color { a: alpha * 0.25, ..acc },
-                );
-                frame.fill(
-                    &Path::circle(iced::Point::new(px, py), *rad),
-                    Color::from_rgba8(255, 255, 255, *alpha),
-                );
-            }
-        }
+        let wash2 = canvas::Gradient::Linear(
+            canvas::gradient::Linear::new(
+                iced::Point::new(w, h * shift_y),
+                iced::Point::new(0.0, h * (1.0 - shift_y)),
+            )
+            .add_stop(0.0, Color { a: (0.14 * strength).clamp(0.0, 0.20), ..acc })
+            .add_stop(0.5, Color::TRANSPARENT)
+            .add_stop(1.0, Color::from_rgba8(4, 6, 12, 0.26)),
+        );
+        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), wash2);
 
         vec![frame.into_geometry()]
     }
@@ -19323,47 +19294,53 @@ impl TeltifyNative {
                     }),
                 iced::widget::tooltip::Position::Bottom,
             ),
-            button(
-                row![
-                    container(Space::new(Length::Fixed(6.5), Length::Fixed(6.5))).style(move |_| container::Style {
-                        background: Some(Background::Color(if mqtt_ok {
-                            Color::from_rgb8(56, 189, 248)
-                        } else {
-                            Color::from_rgb8(100, 116, 139)
-                        })),
-                        border: Border { radius: Radius::from(999.0), ..Default::default() },
-                        ..Default::default()
-                    }),
-                    text(format!("{} en la app", app_online_count))
-                        .size(11.5)
-                        .color(if mqtt_ok {
-                            Color::from_rgb8(186, 230, 253)
-                        } else {
-                            Color::from_rgb8(148, 163, 184)
-                        }),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .padding([5, 10])
-            .style(move |_, status| {
-                let hov = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                button::Style {
-                    background: Some(Background::Color(if hov {
-                        Color::from_rgba8(56, 189, 248, 0.24)
-                    } else {
-                        Color::from_rgba8(56, 189, 248, 0.13)
-                    })),
-                    border: Border {
-                        color: Color::from_rgba8(56, 189, 248, if hov { 0.48 } else { 0.28 }),
-                        width: 1.0,
-                        radius: Radius::from(999.0),
-                    },
-                    text_color: Color::from_rgb8(186, 230, 253),
-                    ..Default::default()
-                }
-            })
-            .on_press(Message::TogglePresencePopover),
+            if is_admin {
+                Element::from(
+                    button(
+                        row![
+                            container(Space::new(Length::Fixed(6.5), Length::Fixed(6.5))).style(move |_| container::Style {
+                                background: Some(Background::Color(if mqtt_ok {
+                                    Color::from_rgb8(56, 189, 248)
+                                } else {
+                                    Color::from_rgb8(100, 116, 139)
+                                })),
+                                border: Border { radius: Radius::from(999.0), ..Default::default() },
+                                ..Default::default()
+                            }),
+                            text(format!("{} en la app", app_online_count))
+                                .size(11.5)
+                                .color(if mqtt_ok {
+                                    Color::from_rgb8(186, 230, 253)
+                                } else {
+                                    Color::from_rgb8(148, 163, 184)
+                                }),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([5, 10])
+                    .style(move |_, status| {
+                        let hov = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                        button::Style {
+                            background: Some(Background::Color(if hov {
+                                Color::from_rgba8(56, 189, 248, 0.24)
+                            } else {
+                                Color::from_rgba8(56, 189, 248, 0.13)
+                            })),
+                            border: Border {
+                                color: Color::from_rgba8(56, 189, 248, if hov { 0.48 } else { 0.28 }),
+                                width: 1.0,
+                                radius: Radius::from(999.0),
+                            },
+                            text_color: Color::from_rgb8(186, 230, 253),
+                            ..Default::default()
+                        }
+                    })
+                    .on_press(Message::TogglePresencePopover),
+                )
+            } else {
+                Element::from(Space::new(0, 0))
+            },
             button(
                 row![
                     self.render_user_avatar(20.0),
@@ -20444,11 +20421,17 @@ impl TeltifyNative {
             }
         }
 
+        let is_admin = self.account_email.eq_ignore_ascii_case("alamonazaret439@gmail.com")
+            || self.user_tag.to_lowercase().contains("#admin");
         let card = container(
             column![
                 row![
                     tab_btn(format!("Amigos ({})", online_friends.len()), 0),
-                    tab_btn(format!("En la app ({})", app_users.len()), 1),
+                    if is_admin {
+                        Element::from(tab_btn(format!("En la app ({})", app_users.len()), 1))
+                    } else {
+                        Element::from(Space::new(0, 0))
+                    },
                     Space::with_width(Length::Fill),
                     button(Element::from(icons::close_x(Color::from_rgba8(255, 255, 255, 0.75), 12.0)))
                         .padding([4, 6])

@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.9.1",
+    "title": "Teltify v1.9.1 · Notas del parche",
+    "published_at": "2026-12-25",
+    "body_markdown": "## Novedades de Teltify v1.9.1\n- **Privacidad de presencia global**: el contador y lista `en la app` ahora solo es visible para administradores.\n- **Fondo limpio en Modo Telfi**: eliminados los círculos concéntricos y puntos flotantes del fondo; sustituido por un degradado atmosférico continuo y suave estilo Apple Music."
+  },
+  {
     "version": "1.9.0",
     "title": "Teltify v1.9.0 · Notas del parche",
     "published_at": "2026-12-25",
