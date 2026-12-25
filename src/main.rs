@@ -4642,7 +4642,7 @@ async fn fetch_wikipedia_artist_bio(artist: &str) -> Option<(String, String)> {
         );
         if let Ok(resp) = client
             .get(&url)
-            .header("User-Agent", "Teltify/1.8 (https://github.com/teltify)")
+            .header("User-Agent", "Teltify/1.8.7 (https://github.com/Bupeex/teltify)")
             .timeout(Duration::from_millis(3500))
             .send()
             .await
