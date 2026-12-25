@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.9.2",
+    "title": "Teltify v1.9.2 · Notas del parche",
+    "published_at": "2026-12-25",
+    "body_markdown": "## Novedades de Teltify v1.9.2\n- **Fondo limpio estilo Apple Music en Modo Telfi**: eliminadas las bandas oscuras diagonales del overlay para dejar lucir la portada difuminada con un degradado vertical uniforme y limpio."
+  },
+  {
     "version": "1.9.1",
     "title": "Teltify v1.9.1 · Notas del parche",
     "published_at": "2026-12-25",

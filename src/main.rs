@@ -842,30 +842,20 @@ impl<Message> canvas::Program<Message> for AmbientBackdropCanvas {
         let mut strength: f32 = if self.tint_mode == 2 { 1.35 } else if self.tint_mode == 1 { 0.55 } else { 1.0 };
         if is_mono { strength *= 0.35; }
 
-        // Smooth continuous Apple Music-style atmospheric gradient washes (no stepped concentric rings, no dots)
-        let shift_x = 0.5 + 0.18 * self.phase.sin();
-        let shift_y = 0.4 + 0.14 * (self.phase * 0.7).cos();
-        let wash1 = canvas::Gradient::Linear(
+        // Ultra-clean Apple Music-style uniform soft scrim (zero seams, zero dark bands)
+        let top_a = (0.12 + 0.04 * strength).clamp(0.08, 0.22);
+        let mid_a = (0.24 + 0.04 * strength).clamp(0.18, 0.32);
+        let bot_a = (0.42 + 0.06 * strength).clamp(0.32, 0.52);
+        let scrim = canvas::Gradient::Linear(
             canvas::gradient::Linear::new(
-                iced::Point::new(w * (shift_x - 0.35), 0.0),
-                iced::Point::new(w * (shift_x + 0.35), h),
+                iced::Point::new(0.0, 0.0),
+                iced::Point::new(0.0, h),
             )
-            .add_stop(0.0, Color { a: (0.20 * strength).clamp(0.0, 0.28), ..acc })
-            .add_stop(0.55, Color { a: (0.06 * strength).clamp(0.0, 0.10), ..acc })
-            .add_stop(1.0, Color::from_rgba8(6, 9, 18, 0.32)),
+            .add_stop(0.0, Color::from_rgba8(8, 10, 16, top_a))
+            .add_stop(0.5, Color::from_rgba8(8, 10, 16, mid_a))
+            .add_stop(1.0, Color::from_rgba8(6, 8, 14, bot_a)),
         );
-        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), wash1);
-
-        let wash2 = canvas::Gradient::Linear(
-            canvas::gradient::Linear::new(
-                iced::Point::new(w, h * shift_y),
-                iced::Point::new(0.0, h * (1.0 - shift_y)),
-            )
-            .add_stop(0.0, Color { a: (0.14 * strength).clamp(0.0, 0.20), ..acc })
-            .add_stop(0.5, Color::TRANSPARENT)
-            .add_stop(1.0, Color::from_rgba8(4, 6, 12, 0.26)),
-        );
-        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), wash2);
+        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), scrim);
 
         vec![frame.into_geometry()]
     }
