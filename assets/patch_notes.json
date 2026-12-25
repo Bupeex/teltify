@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.9.0",
+    "title": "Teltify v1.9.0 · Notas del parche",
+    "published_at": "2026-12-25",
+    "body_markdown": "## Novedades de Teltify v1.9.0\n- **Todas las portadas HD**: ampliada la caché `hd_covers` a `96` entradas y fijadas las portadas de `Inicio` para que no vuelvan a bajar a miniatura borrosa.\n- **Audio y Ecualizador**: modo **Karaoke (Atenuar voz)**, botón **Comparar Original vs. EQ**, selector rápido de salida (`Altavoces ↔ Auriculares`) en el dock y vista previa de letra al deslizar la barra de tiempo.\n- **Biblioteca, Búsqueda y Jam**: fijar playlists (`Pin`) en `GUARDADO`, color personalizado por playlist, limpiar duplicados, tendencias por país y búsqueda por letra en `Buscar`, **Telfi Quiz** e **Invitación Jam**."
+  },
+  {
     "version": "1.8.9",
     "title": "Teltify v1.8.9 · Notas del parche",
     "published_at": "2026-12-25",

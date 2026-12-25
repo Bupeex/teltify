@@ -2226,6 +2226,10 @@ struct PersistedRustState {
     loudness_norm_enabled: Option<bool>,
     manual_crossfade_enabled: Option<bool>,
     track_notes: HashMap<String, String>,
+    pinned_playlists: Vec<String>,
+    playlist_accents: HashMap<String, usize>,
+    mini_lyrics_bar_enabled: Option<bool>,
+    mesh_gradient_enabled: Option<bool>,
     volume_pct: Option<f32>,
     visualizer_style: Option<VisualizerStyle>,
     auto_check_updates: Option<bool>,
@@ -6409,6 +6413,20 @@ enum Message {
     TrackNoteInputChanged(String),
     SaveActiveTrackNote,
     CycleSleepTimer,
+    TogglePinPlaylist(String),
+    CyclePlaylistAccent(String),
+    DeduplicateSelectedPlaylist,
+    ToggleEqBypass(bool),
+    ToggleKaraokeMode(bool),
+    ToggleMeshGradient(bool),
+    ToggleMiniLyricsBar(bool),
+    CycleDockAudioDevice,
+    ExportJamInviteCard,
+    StartTelfiQuiz,
+    AnswerTelfiQuiz(usize),
+    CloseTelfiQuiz,
+    SetSearchRegion(usize),
+    ToggleSearchByLyric,
     ToggleGamingPerfMode(bool),
     ToggleAnimatedCovers(bool),
     ToggleUiSounds(bool),
@@ -6727,6 +6745,18 @@ struct TeltifyNative {
     manual_crossfade_enabled: bool,
     track_notes: HashMap<String, String>,
     track_note_input: String,
+    pinned_playlists: Vec<String>,
+    playlist_accents: HashMap<String, usize>,
+    mini_lyrics_bar_enabled: bool,
+    mesh_gradient_enabled: bool,
+    eq_bypass_preview: bool,
+    quiz_open: bool,
+    quiz_track: Option<TrackInfo>,
+    quiz_options: Vec<String>,
+    quiz_answered: Option<usize>,
+    quiz_score: u32,
+    search_region: usize,
+    search_by_lyric: bool,
     jam_code: Option<String>,
     jam_join_input: String,
     jam_participants: Vec<String>,
@@ -7511,6 +7541,18 @@ impl TeltifyNative {
             manual_crossfade_enabled: saved.manual_crossfade_enabled.unwrap_or(true),
             track_notes: saved.track_notes.clone(),
             track_note_input: String::new(),
+            pinned_playlists: saved.pinned_playlists.clone(),
+            playlist_accents: saved.playlist_accents.clone(),
+            mini_lyrics_bar_enabled: saved.mini_lyrics_bar_enabled.unwrap_or(false),
+            mesh_gradient_enabled: saved.mesh_gradient_enabled.unwrap_or(true),
+            eq_bypass_preview: false,
+            quiz_open: false,
+            quiz_track: None,
+            quiz_options: Vec::new(),
+            quiz_answered: None,
+            quiz_score: 0,
+            search_region: 0,
+            search_by_lyric: false,
             jam_code: None,
             jam_join_input: String::new(),
             jam_participants: Vec::new(),
@@ -7994,6 +8036,10 @@ impl TeltifyNative {
             loudness_norm_enabled: Some(self.loudness_norm_enabled),
             manual_crossfade_enabled: Some(self.manual_crossfade_enabled),
             track_notes: self.track_notes.clone(),
+            pinned_playlists: self.pinned_playlists.clone(),
+            playlist_accents: self.playlist_accents.clone(),
+            mini_lyrics_bar_enabled: Some(self.mini_lyrics_bar_enabled),
+            mesh_gradient_enabled: Some(self.mesh_gradient_enabled),
             hide_activity: Some(self.hide_activity),
             minimize_on_close: Some(self.minimize_on_close),
             hide_taskbar_fullscreen: Some(self.hide_taskbar_fullscreen),
@@ -8571,6 +8617,14 @@ impl TeltifyNative {
         for u in self.artist_portrait_urls.values() {
             set.insert(u.clone());
             set.insert(upgrade_cover_url_hd(u));
+        }
+        for tr in self.home_tracks.iter().take(24).chain(self.recent_tracks.iter().take(12)) {
+            if let Some(ref c) = tr.cover_url {
+                if !c.trim().is_empty() {
+                    set.insert(c.clone());
+                    set.insert(upgrade_cover_url_hd(c));
+                }
+            }
         }
         for pl in &self.user_playlists {
             if let Some(ref c) = pl.cover_url {
@@ -12323,6 +12377,17 @@ impl TeltifyNative {
             }
             Message::SeekChanged(val) => {
                 self.seeking_ms = Some(val);
+                let ms = val as u64;
+                if let Some(ref lyr) = self.lyrics {
+                    if let Some(line) = lyr.lines.iter().rfind(|l| l.time_ms <= ms) {
+                        self.status_toast = Some(format!(
+                            "{} · {}",
+                            Self::format_ms(ms),
+                            clean_display_text(&line.text)
+                        ));
+                        self.toast_set_at = Some(Instant::now());
+                    }
+                }
                 Task::none()
             }
             Message::SeekReleased => {
@@ -12976,7 +13041,7 @@ impl TeltifyNative {
                     self.circle_covers.insert(url.clone(), ch_handle);
                 }
                 if let Some((hd_bytes, hw, hh, rw, rh)) = hd_rgba {
-                    if self.hd_covers.len() >= 28 {
+                    if self.hd_covers.len() >= 96 {
                         let pinned = self.pinned_cover_keys();
                         let drop_keys: Vec<String> = self
                             .hd_covers
@@ -13141,7 +13206,7 @@ impl TeltifyNative {
                         }
                     }
                 }
-                if self.hd_covers.len() >= 48 {
+                if self.hd_covers.len() >= 96 {
                     let pinned = self.pinned_cover_keys();
                     let drop_keys: Vec<String> = self
                         .hd_covers
@@ -13610,6 +13675,184 @@ impl TeltifyNative {
                     _ => 0,
                 };
                 return self.update(Message::SetSleepTimer(next_mins));
+            }
+            Message::TogglePinPlaylist(pid) => {
+                if let Some(pos) = self.pinned_playlists.iter().position(|p| p == &pid) {
+                    self.pinned_playlists.remove(pos);
+                } else {
+                    self.pinned_playlists.push(pid);
+                }
+                self.persist();
+                Task::none()
+            }
+            Message::CyclePlaylistAccent(pid) => {
+                let cur = self.playlist_accents.get(&pid).copied().unwrap_or(0);
+                self.playlist_accents.insert(pid, (cur + 1) % 6);
+                self.persist();
+                Task::none()
+            }
+            Message::DeduplicateSelectedPlaylist => {
+                if let Some(ref pid) = self.selected_playlist_id {
+                    if let Some(pl) = self.user_playlists.iter_mut().find(|p| &p.id == pid) {
+                        let before = pl.tracks.len();
+                        let mut seen = std::collections::HashSet::new();
+                        pl.tracks.retain(|t| {
+                            let key = format!("{}|{}", normalize_telfi_key_part(&t.title), normalize_telfi_key_part(&t.artist));
+                            seen.insert(key)
+                        });
+                        let removed = before.saturating_sub(pl.tracks.len());
+                        self.persist();
+                        self.status_toast = Some(format!(
+                            "{} {} {}",
+                            self.tr("Eliminados", "Removed"),
+                            removed,
+                            self.tr("duplicados", "duplicates")
+                        ));
+                        self.toast_set_at = Some(Instant::now());
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleEqBypass(v) => {
+                self.eq_bypass_preview = v;
+                if v {
+                    let mut flat = self.dsp.clone();
+                    flat.eq_enabled = false;
+                    flat.audio_effect = native_audio::AudioEffect::Ninguno;
+                    flat.instrumental = false;
+                    self.audio.update_dsp(flat);
+                } else {
+                    self.audio.update_dsp(self.dsp.clone());
+                }
+                Task::none()
+            }
+            Message::ToggleKaraokeMode(v) => {
+                self.dsp.instrumental = v;
+                if !self.eq_bypass_preview {
+                    self.audio.update_dsp(self.dsp.clone());
+                }
+                self.persist();
+                Task::none()
+            }
+            Message::ToggleMeshGradient(v) => {
+                self.mesh_gradient_enabled = v;
+                self.persist();
+                Task::none()
+            }
+            Message::ToggleMiniLyricsBar(v) => {
+                self.mini_lyrics_bar_enabled = v;
+                self.persist();
+                Task::none()
+            }
+            Message::CycleDockAudioDevice => {
+                if self.audio_devices.len() > 1 {
+                    let cur_idx = self
+                        .selected_device
+                        .as_ref()
+                        .and_then(|d| self.audio_devices.iter().position(|x| x == d))
+                        .unwrap_or(0);
+                    let next = self.audio_devices[(cur_idx + 1) % self.audio_devices.len()].clone();
+                    self.selected_device = Some(next.clone());
+                    self.audio.set_output_device(Some(next.clone()));
+                    self.persist();
+                    self.status_toast = Some(format!("{}: {}", self.tr("Salida", "Output"), next));
+                    self.toast_set_at = Some(Instant::now());
+                } else {
+                    return self.update(Message::RefreshAudioDevices);
+                }
+                Task::none()
+            }
+            Message::ExportJamInviteCard => {
+                let code = self.jam_code.clone().unwrap_or_else(|| "JAM-TELTIFY".to_string());
+                let (title, artist) = self
+                    .active_track
+                    .as_ref()
+                    .map(|t| (clean_display_text(&t.title), clean_display_text(&t.artist)))
+                    .unwrap_or_else(|| ("Teltify Jam".to_string(), "Sesión en vivo".to_string()));
+                let invite_txt = format!("Únete a mi Teltify Jam: {} — {} ({})", code, title, artist);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::io::Write;
+                    use std::os::windows::process::CommandExt;
+                    if let Ok(mut child) = std::process::Command::new("clip")
+                        .stdin(std::process::Stdio::piped())
+                        .creation_flags(0x08000000)
+                        .spawn()
+                    {
+                        if let Some(mut stdin) = child.stdin.take() {
+                            let _ = stdin.write_all(invite_txt.as_bytes());
+                        }
+                        let _ = child.wait();
+                    }
+                }
+                self.status_toast = Some(format!("{} {}", self.tr("Invitación copiada:", "Invite copied:"), code));
+                self.toast_set_at = Some(Instant::now());
+                Task::none()
+            }
+            Message::StartTelfiQuiz => {
+                let mut pool: Vec<TrackInfo> = self
+                    .recent_tracks
+                    .iter()
+                    .chain(self.liked_tracks.iter())
+                    .chain(self.home_tracks.iter())
+                    .cloned()
+                    .collect();
+                if pool.len() >= 4 {
+                    use rand::seq::SliceRandom;
+                    let mut rng = rand::thread_rng();
+                    pool.shuffle(&mut rng);
+                    let target = pool[0].clone();
+                    let mut opts: Vec<String> = pool
+                        .iter()
+                        .take(4)
+                        .map(|t| format!("{} — {}", clean_display_text(&t.title), clean_display_text(&t.artist)))
+                        .collect();
+                    opts.shuffle(&mut rng);
+                    self.quiz_open = true;
+                    self.quiz_track = Some(target.clone());
+                    self.quiz_options = opts;
+                    self.quiz_answered = None;
+                    return self.start_track(target, Vec::new());
+                } else {
+                    self.status_toast = Some(self.tr("Escucha al menos 4 canciones para jugar", "Play at least 4 songs to start Quiz").to_string());
+                    self.toast_set_at = Some(Instant::now());
+                }
+                Task::none()
+            }
+            Message::AnswerTelfiQuiz(idx) => {
+                if self.quiz_answered.is_none() {
+                    self.quiz_answered = Some(idx);
+                    if let (Some(ref tr), Some(choice)) = (&self.quiz_track, self.quiz_options.get(idx)) {
+                        let expected = format!("{} — {}", clean_display_text(&tr.title), clean_display_text(&tr.artist));
+                        if choice == &expected {
+                            self.quiz_score = self.quiz_score.saturating_add(1);
+                            self.status_toast = Some(format!("{} ({} pts)", self.tr("¡Correcto!", "Correct!"), self.quiz_score));
+                        } else {
+                            self.status_toast = Some(format!("{}: {}", self.tr("Era", "It was"), expected));
+                        }
+                        self.toast_set_at = Some(Instant::now());
+                    }
+                }
+                Task::none()
+            }
+            Message::CloseTelfiQuiz => {
+                self.quiz_open = false;
+                Task::none()
+            }
+            Message::SetSearchRegion(reg) => {
+                self.search_region = reg;
+                let q = match reg {
+                    1 => "Top España 2025 Quevedo Bad Bunny",
+                    2 => "Top USA Billboard Hot 100 Drake SZA",
+                    3 => "Top LATAM Reggaeton Omar Courtz Feid",
+                    _ => "Top Global Hits 2025",
+                };
+                self.search_query = q.to_string();
+                return self.update(Message::SubmitSearch);
+            }
+            Message::ToggleSearchByLyric => {
+                self.search_by_lyric = !self.search_by_lyric;
+                Task::none()
             }
             Message::PlaylistRenameInput(s) => {
                 self.playlist_rename_input = s;
@@ -19269,8 +19512,10 @@ impl TeltifyNative {
 
         let mut saved_col = column![].spacing(4);
         if !is_compact {
+            let mut sorted_pls: Vec<&UserPlaylist> = self.user_playlists.iter().collect();
+            sorted_pls.sort_by_key(|p| !self.pinned_playlists.iter().any(|x| x == &p.id));
             // Saved playlists
-            for pl in self.user_playlists.iter().take(5) {
+            for pl in sorted_pls.into_iter().take(5) {
                 let pid = pl.id.clone();
                 let active_pl = self.tab == NavTab::Library && self.selected_playlist_id.as_deref() == Some(&pid);
                 let pl_name = {
@@ -20488,7 +20733,18 @@ impl TeltifyNative {
                 }
                 left_col = left_col.push(hist_row);
             }
-            left_col = left_col.push(text(self.tr("Explorar todo", "Browse all")).size(17.5).color(Color::WHITE));
+            left_col = left_col.push(
+                row![
+                    text(self.tr("Explorar todo", "Browse all")).size(17.5).color(Color::WHITE).width(Length::Fill),
+                    button(text("Global").size(11)).padding([5, 10]).style(pill_btn_style(&self.ui, self.search_region == 0)).on_press(Message::SetSearchRegion(0)),
+                    button(text("España").size(11)).padding([5, 10]).style(pill_btn_style(&self.ui, self.search_region == 1)).on_press(Message::SetSearchRegion(1)),
+                    button(text("EE.UU.").size(11)).padding([5, 10]).style(pill_btn_style(&self.ui, self.search_region == 2)).on_press(Message::SetSearchRegion(2)),
+                    button(text("LATAM").size(11)).padding([5, 10]).style(pill_btn_style(&self.ui, self.search_region == 3)).on_press(Message::SetSearchRegion(3)),
+                    button(text(if self.search_by_lyric { "Por letra: ON" } else { "Por letra" }).size(11)).padding([5, 10]).style(pill_btn_style(&self.ui, self.search_by_lyric)).on_press(Message::ToggleSearchByLyric),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
             let n_cols = if self.window_width >= 1220.0 { 4 } else { 3 };
             let fallback_pool: Vec<&TrackInfo> = self
                 .home_tracks
@@ -21582,6 +21838,10 @@ impl TeltifyNative {
                 ]
                 .spacing(4)
                 .width(Length::Fill),
+                button(text(format!("{} ({})", self.tr("Quiz", "Quiz"), self.quiz_score)).size(12))
+                    .padding([8, 12])
+                    .style(pill_btn_style(&self.ui, self.quiz_open))
+                    .on_press(Message::StartTelfiQuiz),
                 button(text(self.tr("Copiar Mix", "Copy Mix")).size(12))
                     .padding([8, 12])
                     .style(pill_btn_style(&self.ui, false))
@@ -21605,6 +21865,39 @@ impl TeltifyNative {
             wrapped_card,
         ]
         .spacing(12);
+
+        if self.quiz_open && !self.quiz_options.is_empty() {
+            let mut q_opts = column![].spacing(6);
+            for (idx, opt) in self.quiz_options.iter().enumerate() {
+                let selected = self.quiz_answered == Some(idx);
+                q_opts = q_opts.push(
+                    button(text(opt).size(13).color(Color::WHITE))
+                        .width(Length::Fill)
+                        .padding([8, 12])
+                        .style(pill_btn_style(&self.ui, selected))
+                        .on_press(Message::AnswerTelfiQuiz(idx)),
+                );
+            }
+            col = col.push(
+                container(
+                    column![
+                        row![
+                            text(format!("Telfi Quiz · {} pts", self.quiz_score)).size(14).color(self.ui.accent()).width(Length::Fill),
+                            button(text("Siguiente").size(11.5)).padding([5, 10]).style(pill_btn_style(&self.ui, true)).on_press(Message::StartTelfiQuiz),
+                            button(text("×").size(13)).padding([4, 9]).style(pill_btn_style(&self.ui, false)).on_press(Message::CloseTelfiQuiz),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        text(self.tr("¿Qué canción está sonando?", "Which track is playing?")).size(15).color(Color::WHITE),
+                        q_opts,
+                    ]
+                    .spacing(8),
+                )
+                .padding(14)
+                .width(Length::Fill)
+                .style(|_| glass_panel_style(&self.ui, 16.0)),
+            );
+        }
 
         if self.csv_import_open {
             col = col.push(
@@ -21642,15 +21935,41 @@ impl TeltifyNative {
 
         if let Some(ref pid) = self.selected_playlist_id {
             if let Some(pl) = self.user_playlists.iter().find(|p| &p.id == pid) {
+                let is_pinned = self.pinned_playlists.iter().any(|p| p == pid);
+                let pl_accent_idx = self.playlist_accents.get(pid).copied().unwrap_or(0);
+                let pl_tint = match pl_accent_idx {
+                    1 => Color::from_rgb8(56, 242, 214),
+                    2 => Color::from_rgb8(244, 63, 94),
+                    3 => Color::from_rgb8(168, 85, 247),
+                    4 => Color::from_rgb8(250, 204, 21),
+                    5 => Color::from_rgb8(52, 211, 153),
+                    _ => self.ui.accent(),
+                };
                 let mut plist = column![
-                    text_input(
-                        self.tr("Filtrar canciones en esta playlist...", "Filter tracks in this playlist..."),
-                        &self.playlist_filter_query
-                    )
-                    .on_input(Message::PlaylistFilterChanged)
-                    .padding([7, 12])
-                    .width(Length::Fill)
-                    .style(search_input_style(&self.ui)),
+                    row![
+                        text_input(
+                            self.tr("Filtrar canciones en esta playlist...", "Filter tracks in this playlist..."),
+                            &self.playlist_filter_query
+                        )
+                        .on_input(Message::PlaylistFilterChanged)
+                        .padding([7, 12])
+                        .width(Length::Fill)
+                        .style(search_input_style(&self.ui)),
+                        button(text(if is_pinned { "Fijada ★" } else { "Fijar" }).size(11.5))
+                            .padding([7, 12])
+                            .style(pill_btn_style(&self.ui, is_pinned))
+                            .on_press(Message::TogglePinPlaylist(pid.clone())),
+                        button(text("Color").size(11.5).color(pl_tint))
+                            .padding([7, 12])
+                            .style(pill_btn_style(&self.ui, false))
+                            .on_press(Message::CyclePlaylistAccent(pid.clone())),
+                        button(text(self.tr("Quitar duplicados", "Remove duplicates")).size(11.5))
+                            .padding([7, 12])
+                            .style(pill_btn_style(&self.ui, false))
+                            .on_press(Message::DeduplicateSelectedPlaylist),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
                 ]
                 .spacing(6);
                 let fq = self.playlist_filter_query.trim().to_lowercase();
@@ -21871,6 +22190,17 @@ impl TeltifyNative {
         .spacing(12);
 
         if let Some(ref code) = self.jam_code {
+            col = col.push(
+                row![
+                    text(format!("Sala activa: {}", code)).size(14).color(Color::WHITE).width(Length::Fill),
+                    button(text(self.tr("Invitación Jam", "Share Jam Invite")).size(12))
+                        .padding([7, 14])
+                        .style(pill_btn_style(&self.ui, true))
+                        .on_press(Message::ExportJamInviteCard),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
             let pending_cnt = self.jam_requests.iter().filter(|r| r.status == "pending").count();
             let mut p_col = column![].spacing(4);
             for p in &self.jam_participants {
@@ -23377,6 +23707,25 @@ impl TeltifyNative {
                         .on_press(Message::ToggleSmartShuffle(!self.smart_shuffle_enabled)),
                 ]
                 .spacing(8),
+                row![
+                    button(text(if self.dsp.instrumental { "Karaoke (Voz-): ON" } else { "Karaoke (Voz-): OFF" }).size(12))
+                        .padding([7, 12])
+                        .style(pill_btn_style(&self.ui, self.dsp.instrumental))
+                        .on_press(Message::ToggleKaraokeMode(!self.dsp.instrumental)),
+                    button(text(if self.eq_bypass_preview { "Comparando: ORIGINAL" } else { "Comparar Original" }).size(12))
+                        .padding([7, 12])
+                        .style(pill_btn_style(&self.ui, self.eq_bypass_preview))
+                        .on_press(Message::ToggleEqBypass(!self.eq_bypass_preview)),
+                    button(text(if self.mesh_gradient_enabled { "Mesh Vivo: ON" } else { "Mesh Vivo: OFF" }).size(12))
+                        .padding([7, 12])
+                        .style(pill_btn_style(&self.ui, self.mesh_gradient_enabled))
+                        .on_press(Message::ToggleMeshGradient(!self.mesh_gradient_enabled)),
+                    button(text(if self.mini_lyrics_bar_enabled { "Mini Letras: ON" } else { "Mini Letras: OFF" }).size(12))
+                        .padding([7, 12])
+                        .style(pill_btn_style(&self.ui, self.mini_lyrics_bar_enabled))
+                        .on_press(Message::ToggleMiniLyricsBar(!self.mini_lyrics_bar_enabled)),
+                ]
+                .spacing(8),
             ]
             .spacing(10),
         )
@@ -24528,6 +24877,12 @@ impl TeltifyNative {
                         },
                         ..Default::default()
                     }),
+            )
+            .push(
+                button(text(self.tr("Salida", "Output")).size(11))
+                    .padding([5, 9])
+                    .style(pill_btn_style(&self.ui, false))
+                    .on_press(Message::CycleDockAudioDevice),
             )
             .push(
                 button(text("Radio").size(11))
