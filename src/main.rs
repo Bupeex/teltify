@@ -1729,18 +1729,18 @@ fn apply_island_window_region(is_island: bool, w: i32, h: i32, r_ratio: i32) {
                 // Install WndProc subclass BEFORE SetWindowPos(SWP_FRAMECHANGED) so WM_NCCALCSIZE/WM_NCACTIVATE/WM_NCPAINT are intercepted
                 ISLAND_SUBCLASS_ACTIVE.store(true, Ordering::SeqCst);
                 let cur_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
-                if cur_proc != (island_wndproc as isize) {
+                if cur_proc != (island_wndproc as *const () as isize) {
                     if ORIG_ISLAND_WNDPROC.load(Ordering::Relaxed) == 0 {
                         ORIG_ISLAND_WNDPROC.store(cur_proc, Ordering::SeqCst);
                     }
-                    let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, island_wndproc as isize);
+                    let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, island_wndproc as *const () as isize);
                 }
                 {
                     use windows::Win32::UI::WindowsAndMessaging::{
                         GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
                         HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                         WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-                        WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                        WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOPMOST,
                         WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
                         WS_THICKFRAME,
                     };
@@ -3032,7 +3032,7 @@ fn acquire_single_instance_or_focus_existing() -> bool {
                 let _ = EnumWindows(Some(focus_cb), LPARAM(0));
                 return false;
             }
-            std::mem::forget(handle);
+            let _ = handle;
         }
     }
     true
@@ -7349,7 +7349,7 @@ impl TeltifyNative {
         let audio = NativeAudioEngine::new();
         audio.set_volume(init_vol);
 
-        let no_saved_favs = saved.fav_artists.is_empty();
+        let _no_saved_favs = saved.fav_artists.is_empty();
         let mut app = Self {
             audio,
             mqtt,
@@ -16353,7 +16353,6 @@ impl TeltifyNative {
                     async {
                         #[cfg(target_os = "windows")]
                         {
-                            use std::os::windows::process::CommandExt;
                             let out = tokio::process::Command::new("powershell")
                                 .creation_flags(0x08000000)
                                 .args([
@@ -17179,14 +17178,6 @@ impl TeltifyNative {
                 }
                 Task::none()
             }
-            Message::ToggleUltraTransparent(v) => {
-                self.ui.ultra_transparent = v;
-                Task::none()
-            }
-            Message::SetVisualizerStyle(s) => {
-                self.visualizer_style = s;
-                Task::none()
-            }
             Message::DragWindow => window::get_latest().and_then(window::drag),
             Message::MinimizeWindow => {
                 trim_working_set();
@@ -17559,18 +17550,6 @@ impl TeltifyNative {
                 self.persist();
                 self.status_toast = Some(format!("Playlist '{}' creada", name));
                 self.toast_set_at = Some(Instant::now());
-                Task::none()
-            }
-            Message::ToggleMute => {
-                if self.volume_pct > 0.5 {
-                    self.pre_mute_volume = self.volume_pct;
-                    self.volume_pct = 0.0;
-                } else {
-                    self.volume_pct = if self.pre_mute_volume > 1.0 { self.pre_mute_volume } else { 50.0 };
-                }
-                self.audio.set_volume(self.volume_pct);
-                self.island_vol_toast_until = Some(Instant::now() + Duration::from_millis(1200));
-                self.persist();
                 Task::none()
             }
             Message::IslandVolumeScroll(delta_y) => {
@@ -20647,7 +20626,7 @@ impl TeltifyNative {
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .content_fit(iced::ContentFit::Cover)
-                        .opacity(0.45),
+                        .opacity(0.45_f32),
                     container(Space::new(Length::Fill, Length::Fill))
                         .width(Length::Fill)
                         .height(Length::Fill)
@@ -22755,7 +22734,7 @@ impl TeltifyNative {
                         .size(11.5)
                         .color(Color::WHITE),
                     slider(0.0..=1.0, self.dsp.effect_intensity, Message::SetEffectIntensity)
-                        .step(0.01)
+                        .step(0.01_f32)
                         .width(Length::Fixed(150.0))
                         .style(accent_slider_style(&self.ui)),
                 ]
@@ -23335,7 +23314,7 @@ impl TeltifyNative {
                 button(text("GitHub").size(12))
                     .padding([6, 14])
                     .style(pill_btn_style(&self.ui, false))
-                    .on_press(Message::OpenUrl("https://github.com/Nazaretalamo".into())),
+                    .on_press(Message::OpenUrl("https://github.com/Bupeex/teltify".into())),
                 button(text("@nazaret_mag").size(12))
                     .padding([6, 14])
                     .style(pill_btn_style(&self.ui, true))
@@ -23485,7 +23464,7 @@ impl TeltifyNative {
                             let snapped = ((v / 50.0).round() as i64) * 50;
                             Message::SetDiscordLyricsLookaheadMs(snapped)
                         })
-                        .step(50.0)
+                        .step(50.0_f32)
                         .style(accent_slider_style(&self.ui))
                         .width(Length::Fixed(160.0)),
                         text(look_txt).size(12.0).color(self.ui.accent()).width(Length::Fixed(52.0)),
@@ -23500,8 +23479,15 @@ impl TeltifyNative {
                     } else {
                         Color::from_rgba8(226, 232, 240, 0.72)
                     };
+                    let status_detail = if d_stat.connected && d_stat.pipe_name != "none" {
+                        format!("Estado Discord: {} ({})", d_stat.label, d_stat.pipe_name)
+                    } else if !d_stat.connected && d_stat.last_error != "none" {
+                        format!("Estado Discord: {} — {}", d_stat.label, d_stat.last_error)
+                    } else {
+                        format!("Estado Discord: {}", d_stat.label)
+                    };
                     row![
-                        text(format!("Estado Discord: {}", d_stat.label))
+                        text(status_detail)
                             .size(12.0)
                             .color(status_col)
                             .width(Length::Fill),
@@ -25072,7 +25058,7 @@ impl TeltifyNative {
             })
             .unwrap_or(0);
 
-        let render_editorial_cover = |tr: &TrackInfo, cw: f32, ch: f32, rad: f32, op: f32, show_scrim: bool, border_alpha: f32| -> Element<'_, Message> {
+        let render_editorial_cover = |tr: &TrackInfo, cw: f32, ch: f32, rad: f32, op: f32, show_scrim: bool, _border_alpha: f32| -> Element<'_, Message> {
             let cov = self.render_cover_wh_op(&tr.cover_url, cw, ch, rad, op);
             if !show_scrim {
                 return container(cov)
@@ -25136,7 +25122,7 @@ impl TeltifyNative {
         };
 
         // Verified UTF-8 fonts for lyrics
-        let active_lyric_font = iced::Font {
+        let _active_lyric_font = iced::Font {
             family: iced::font::Family::Name("Georgia"),
             weight: iced::font::Weight::Bold,
             ..iced::Font::DEFAULT
@@ -25152,10 +25138,10 @@ impl TeltifyNative {
             TelfiPlayerStyle::Clasico => 0.94,
             TelfiPlayerStyle::Stage => 1.0,
         };
-        let cur_sz = ((w * 0.032).clamp(36.0, 54.0) * style_scale).round() as u16;
-        let near_sz = ((w * 0.017).clamp(19.0, 24.0) * style_scale).round() as u16;
-        let mid_sz = ((w * 0.015).clamp(17.0, 21.0) * style_scale).round() as u16;
-        let far_sz = ((w * 0.014).clamp(15.0, 19.0) * style_scale).round() as u16;
+        let _cur_sz = ((w * 0.032).clamp(36.0, 54.0) * style_scale).round() as u16;
+        let _near_sz = ((w * 0.017).clamp(19.0, 24.0) * style_scale).round() as u16;
+        let _mid_sz = ((w * 0.015).clamp(17.0, 21.0) * style_scale).round() as u16;
+        let _far_sz = ((w * 0.014).clamp(15.0, 19.0) * style_scale).round() as u16;
 
         let active_lyric_color = Color::from_rgb8(255, 253, 248);
         let manual_paused = self
@@ -25195,7 +25181,7 @@ impl TeltifyNative {
                 .align_y(Alignment::Center)
                 .padding(pad)
                 .into()
-        };
+        }
 
         // 1. Symmetric Cover Flow layers (fanned behind active card, fading cleanly on transition)
         let mut stage_layers: Vec<Element<'_, Message>> = Vec::new();
@@ -25431,7 +25417,7 @@ impl TeltifyNative {
             weight: iced::font::Weight::Bold,
             ..iced::Font::DEFAULT
         };
-        let editorial_bold_font = iced::Font {
+        let _editorial_bold_font = iced::Font {
             family: iced::font::Family::Name("Georgia"),
             weight: iced::font::Weight::Bold,
             ..iced::Font::DEFAULT
@@ -25457,7 +25443,7 @@ impl TeltifyNative {
         };
 
         let hero_font = kinetic_bold_font;
-        let hero_sz = ((w * 0.032).clamp(36.0, 52.0) * style_scale);
+        let hero_sz = (w * 0.032).clamp(36.0, 52.0) * style_scale;
         let side_sz = ((w * 0.020).clamp(24.0, 31.0) * style_scale).round() as u16;
         let car_lyrics_left = (w * 0.5 + car_w * 0.5 + 22.0).min(w - 280.0);
         let focus_lyrics_left = left_margin + lyr_w + 28.0;
@@ -26842,7 +26828,7 @@ impl TeltifyNative {
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .content_fit(iced::ContentFit::Cover)
-                    .opacity(0.24);
+                    .opacity(0.24_f32);
                 stack![bg_box, bg_cover, tint_layer, fg_box].into()
             } else {
                 stack![bg_box, tint_layer, fg_box].into()

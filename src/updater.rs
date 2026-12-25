@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const GITHUB_REPO: &str = "Nazaretalamo/teltify";
+pub const GITHUB_REPO: &str = "Bupeex/teltify";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

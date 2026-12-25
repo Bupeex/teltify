@@ -322,7 +322,6 @@ pub async fn fetch_gifs(query: &str) -> Result<Vec<GifItem>, String> {
 pub async fn pick_local_gif() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         let out = tokio::process::Command::new("powershell")
             .creation_flags(0x08000000)
             .args([
@@ -345,7 +344,6 @@ pub async fn pick_local_gif() -> Option<PathBuf> {
 pub async fn pick_chat_attachment() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let out = tokio::process::Command::new("powershell")
             .args([
@@ -369,7 +367,6 @@ pub async fn pick_chat_attachment() -> Option<PathBuf> {
 pub async fn paste_clipboard_image() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -402,7 +399,6 @@ pub async fn paste_clipboard_image() -> Option<PathBuf> {
 pub async fn save_media_as(src_url_or_path: String, suggested_name: String) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let esc_name = suggested_name.replace('\'', "''");
         let ps = format!(

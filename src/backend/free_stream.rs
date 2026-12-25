@@ -3430,7 +3430,7 @@ pub async fn resolve_stream_url_for_track(
 
     // Coalesce concurrent requests for the same track so pre-resolve & click never spawn duplicate yt-dlp
     let existing_rx = {
-        let mut inflight = in_flight_streams().lock().await;
+        let inflight = in_flight_streams().lock().await;
         if let Some(rx) = inflight.get(&cache_key) {
             Some(rx.clone())
         } else {
