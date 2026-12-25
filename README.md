@@ -8,7 +8,7 @@
 Sin Electron, sin Chromium, con consumo mínimo de RAM y CPU.
 
 [![Descargar para Windows](https://img.shields.io/badge/Descargar_Windows-Teltify--Rust.exe-00E5FF?style=for-the-badge&logo=windows)](https://github.com/Bupeex/teltify/releases/latest)
-[![Versión](https://img.shields.io/badge/Versión-v1.8.7-4C7DFF?style=for-the-badge)](https://github.com/Bupeex/teltify/releases)
+[![Versión](https://img.shields.io/badge/Versión-v1.8.8-4C7DFF?style=for-the-badge)](https://github.com/Bupeex/teltify/releases)
 [![Rust](https://img.shields.io/badge/Rust-Native-orange?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
 
 </div>

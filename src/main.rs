@@ -6336,6 +6336,10 @@ enum Message {
     ReconnectDiscordRpc,
     SetAppLang(String),
     PollMediaKeys,
+    ImportUrlChanged(String),
+    SubmitImportUrl,
+    ImportUrlDone(Result<free_stream::MigratedPlaylist, String>),
+    ExportLyricCardPng,
     ToggleGamingPerfMode(bool),
     ToggleAnimatedCovers(bool),
     ToggleUiSounds(bool),
@@ -6639,6 +6643,8 @@ struct TeltifyNative {
     playlist_rename_input: String,
     csv_import_open: bool,
     csv_import_input: String,
+    import_url_input: String,
+    import_url_loading: bool,
     jam_code: Option<String>,
     jam_join_input: String,
     jam_participants: Vec<String>,
@@ -7160,7 +7166,7 @@ impl TeltifyNative {
         if let Some(a) = saved.appearance { init_ui.appearance = a; }
         if let Some(n) = saved.neon_enabled { init_ui.neon_enabled = n; }
         if let Some(np) = saved.neon_preset { init_ui.neon_preset = np; }
-        if let Some(ut) = saved.ultra_transparent { init_ui.ultra_transparent = ut; }
+        init_ui.ultra_transparent = false;
 
         let init_vol = saved.volume_pct.unwrap_or(82.0).clamp(0.0, 100.0);
         let audio = NativeAudioEngine::new();
@@ -7408,6 +7414,8 @@ impl TeltifyNative {
             playlist_rename_input: String::new(),
             csv_import_open: false,
             csv_import_input: String::new(),
+            import_url_input: String::new(),
+            import_url_loading: false,
             jam_code: None,
             jam_join_input: String::new(),
             jam_participants: Vec::new(),
@@ -13093,6 +13101,161 @@ impl TeltifyNative {
                 }
                 Task::none()
             }
+            Message::ImportUrlChanged(s) => {
+                self.import_url_input = s;
+                Task::none()
+            }
+            Message::SubmitImportUrl => {
+                let url = self.import_url_input.trim().to_string();
+                if url.is_empty() || self.import_url_loading {
+                    return Task::none();
+                }
+                self.import_url_loading = true;
+                self.status_toast = Some(
+                    self.tr("Importando playlist...", "Importing playlist...")
+                        .to_string(),
+                );
+                self.toast_set_at = Some(Instant::now());
+                Task::perform(
+                    async move { free_stream::migrate_library(&url).await },
+                    Message::ImportUrlDone,
+                )
+            }
+            Message::ImportUrlDone(res) => {
+                self.import_url_loading = false;
+                match res {
+                    Ok(mp) => {
+                        let count = mp.tracks.len();
+                        let id = format!("pl_{}", rand::random::<u32>());
+                        let name = if mp.name.trim().is_empty() {
+                            self.tr("Playlist importada", "Imported Playlist").to_string()
+                        } else {
+                            mp.name
+                        };
+                        self.user_playlists.push(UserPlaylist {
+                            id: id.clone(),
+                            name: name.clone(),
+                            cover_url: mp.cover_url,
+                            tracks: mp.tracks,
+                        });
+                        self.selected_playlist_id = Some(id.clone());
+                        self.playlist_rename_input = name.clone();
+                        self.import_url_input.clear();
+                        self.persist();
+                        self.status_toast = Some(format!(
+                            "{} '{}' ({} {})",
+                            self.tr("Playlist importada:", "Imported playlist:"),
+                            name,
+                            count,
+                            self.tr("canciones", "tracks")
+                        ));
+                        self.toast_set_at = Some(Instant::now());
+                        return self.load_playlist_covers(&id);
+                    }
+                    Err(e) => {
+                        self.status_toast = Some(format!(
+                            "{}: {}",
+                            self.tr("Error al importar", "Import failed"),
+                            e
+                        ));
+                        self.toast_set_at = Some(Instant::now());
+                    }
+                }
+                Task::none()
+            }
+            Message::ExportLyricCardPng => {
+                let Some(ref tr) = self.active_track else {
+                    return Task::none();
+                };
+                let title = clean_display_text(&tr.title);
+                let artist = clean_display_text(&tr.artist);
+                let pos_ms = self.pos_ms;
+                let active_idx = self
+                    .lyrics
+                    .as_ref()
+                    .and_then(|l| l.lines.iter().rposition(|ln| ln.time_ms <= pos_ms))
+                    .unwrap_or(0);
+                let line1 = self
+                    .lyrics
+                    .as_ref()
+                    .and_then(|l| l.lines.get(active_idx).map(|x| clean_display_text(&x.text)))
+                    .unwrap_or_else(|| title.clone());
+                let line2 = self
+                    .lyrics
+                    .as_ref()
+                    .and_then(|l| l.lines.get(active_idx + 1).map(|x| clean_display_text(&x.text)))
+                    .unwrap_or_default();
+                let cover_url = tr.cover_url.clone();
+                let out_dir = dirs::picture_dir()
+                    .unwrap_or_else(|| std::path::PathBuf::from("."))
+                    .join("Teltify_Cards");
+                let _ = std::fs::create_dir_all(&out_dir);
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let out_path = out_dir.join(format!("Teltify_Card_{}.png", ts));
+                let out_disp = out_path.display().to_string();
+                self.status_toast = Some(format!(
+                    "{}: {}",
+                    self.tr("Tarjeta PNG guardada en", "PNG card saved to"),
+                    out_disp
+                ));
+                self.toast_set_at = Some(Instant::now());
+                tokio::spawn(async move {
+                    let cover_tmp = std::env::temp_dir().join(format!("teltify_card_cov_{}.jpg", ts));
+                    if let Some(u) = cover_url {
+                        if let Ok(resp) = reqwest::Client::new().get(&u).timeout(Duration::from_secs(6)).send().await {
+                            if let Ok(bytes) = resp.bytes().await {
+                                let _ = tokio::fs::write(&cover_tmp, &bytes).await;
+                            }
+                        }
+                    }
+                    #[cfg(target_os = "windows")]
+                    {
+                        let esc = |s: &str| s.replace('\'', "''");
+                        let ps = format!(
+                            "Add-Type -AssemblyName System.Drawing; \
+                            $bmp = New-Object System.Drawing.Bitmap(960, 520); \
+                            $g = [System.Drawing.Graphics]::FromImage($bmp); \
+                            $g.SmoothingMode = 'AntiAlias'; \
+                            $g.TextRenderingHint = 'AntiAliasGridFit'; \
+                            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush([System.Drawing.Point]::new(0,0), [System.Drawing.Point]::new(960,520), [System.Drawing.Color]::FromArgb(255,10,16,32), [System.Drawing.Color]::FromArgb(255,18,38,68)); \
+                            $g.FillRectangle($br, 0, 0, 960, 520); \
+                            if (Test-Path '{}') {{ try {{ $cov = [System.Drawing.Image]::FromFile('{}'); $g.DrawImage($cov, 44, 90, 260, 260); $cov.Dispose() }} catch {{}} }}; \
+                            $fT = New-Object System.Drawing.Font('Segoe UI', 22, [System.Drawing.FontStyle]::Bold); \
+                            $fA = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Regular); \
+                            $fL1 = New-Object System.Drawing.Font('Segoe UI', 24, [System.Drawing.FontStyle]::Bold); \
+                            $fL2 = New-Object System.Drawing.Font('Segoe UI', 18, [System.Drawing.FontStyle]::Regular); \
+                            $fW = New-Object System.Drawing.Font('Segoe UI', 12, [System.Drawing.FontStyle]::Bold); \
+                            $wBr = [System.Drawing.Brushes]::White; \
+                            $gBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(210, 180, 210, 240)); \
+                            $cBr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 56, 242, 214)); \
+                            $g.DrawString('{}', $fT, $wBr, [System.Drawing.RectangleF]::new(335, 92, 580, 44)); \
+                            $g.DrawString('{}', $fA, $cBr, [System.Drawing.RectangleF]::new(335, 138, 580, 32)); \
+                            $g.DrawString('{}', $fL1, $wBr, [System.Drawing.RectangleF]::new(335, 200, 580, 90)); \
+                            $g.DrawString('{}', $fL2, $gBr, [System.Drawing.RectangleF]::new(335, 295, 580, 70)); \
+                            $g.DrawString('TELTIFY · LIQUID GLASS', $fW, $cBr, 44, 462); \
+                            $bmp.Save('{}', [System.Drawing.Imaging.ImageFormat]::Png); \
+                            $g.Dispose(); $bmp.Dispose();",
+                            esc(&cover_tmp.display().to_string()),
+                            esc(&cover_tmp.display().to_string()),
+                            esc(&title),
+                            esc(&artist),
+                            esc(&line1),
+                            esc(&line2),
+                            esc(&out_path.display().to_string())
+                        );
+                        let _ = tokio::process::Command::new("powershell")
+                            .args(["-NoProfile", "-Command", &ps])
+                            .creation_flags(0x08000000)
+                            .status()
+                            .await;
+                        let _ = tokio::fs::remove_file(&cover_tmp).await;
+                    }
+                });
+                Task::none()
+            }
             Message::SelectPlaylist(id) => {
                 self.selected_playlist_id = id.clone();
                 self.library_scroll_y = 0.0;
@@ -15018,9 +15181,8 @@ impl TeltifyNative {
                 self.persist();
                 Task::none()
             }
-            Message::ToggleUltraTransparent(v) => {
-                self.ui.ultra_transparent = v;
-                self.persist();
+            Message::ToggleUltraTransparent(_) => {
+                self.ui.ultra_transparent = false;
                 Task::none()
             }
             Message::SetVisualizerStyle(v) => {
@@ -20916,6 +21078,27 @@ impl TeltifyNative {
                 .spacing(8)
                 .align_y(Alignment::Center),
                 row![
+                    text_input(
+                        self.tr("Pega enlace de playlist Spotify / YouTube...", "Paste Spotify / YouTube playlist link..."),
+                        &self.import_url_input
+                    )
+                    .on_input(Message::ImportUrlChanged)
+                    .on_submit(Message::SubmitImportUrl)
+                    .padding([7, 12])
+                    .width(Length::Fill)
+                    .style(search_input_style(&self.ui)),
+                    button(text(if self.import_url_loading {
+                        self.tr("Importando...", "Importing...")
+                    } else {
+                        self.tr("Importar playlist", "Import playlist")
+                    }).size(12))
+                        .padding([7, 14])
+                        .style(pill_btn_style(&self.ui, true))
+                        .on_press(Message::SubmitImportUrl),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                row![
                     text_input("Pegar código Teltify (teltify:track:...)...", &self.teltify_code_input)
                         .on_input(Message::CodeInputChanged)
                         .on_submit(Message::RedeemTeltifyCode)
@@ -20936,10 +21119,62 @@ impl TeltifyNative {
         .width(Length::Fill)
         .style(|_| glass_panel_style(&self.ui, 16.0));
 
+        let mut artist_counts: HashMap<String, usize> = HashMap::new();
+        for tr in self.recent_tracks.iter().chain(self.liked_tracks.iter()) {
+            let art = extract_primary_artist(&tr.artist);
+            if !art.is_empty() {
+                *artist_counts.entry(art).or_insert(0) += 1;
+            }
+        }
+        let mut top_artists: Vec<(String, usize)> = artist_counts.into_iter().collect();
+        top_artists.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let top_artists_txt = if top_artists.is_empty() {
+            self.tr("Escucha un par de canciones para generar tu Wrapped", "Play a few tracks to build your Wrapped").to_string()
+        } else {
+            top_artists
+                .iter()
+                .take(3)
+                .enumerate()
+                .map(|(i, (name, _))| format!("#{} {}", i + 1, name))
+                .collect::<Vec<_>>()
+                .join("  ·  ")
+        };
+        let wrapped_card = container(
+            row![
+                column![
+                    text(self.tr("TU WRAPPED EN VIVO", "YOUR LIVE WRAPPED")).size(10.5).color(self.ui.accent()),
+                    text(top_artists_txt).size(14).color(Color::WHITE),
+                    text(format!(
+                        "{}: {}   ·   {}: {}   ·   {}: {}",
+                        self.tr("Recientes", "Recent"),
+                        self.recent_tracks.len(),
+                        self.tr("Me gusta", "Liked"),
+                        self.liked_tracks.len(),
+                        self.tr("Playlists", "Playlists"),
+                        self.user_playlists.len()
+                    ))
+                    .size(11.5)
+                    .color(self.ui.text_secondary()),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                button(text(self.tr("Guardar tarjeta PNG", "Save PNG Card")).size(12))
+                    .padding([8, 14])
+                    .style(pill_btn_style(&self.ui, true))
+                    .on_press(Message::ExportLyricCardPng),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding([12, 16])
+        .width(Length::Fill)
+        .style(|_| glass_panel_style(&self.ui, 16.0));
+
         let mut col = column![
-            text("BIBLIOTECA").size(11).color(self.ui.accent()),
-            text("Tu música y Playlists").size(26).color(self.ui.text_primary()),
+            text(self.tr("BIBLIOTECA", "LIBRARY")).size(11).color(self.ui.accent()),
+            text(self.tr("Tu música y Playlists", "Your Music & Playlists")).size(26).color(self.ui.text_primary()),
             create_bar,
+            wrapped_card,
         ]
         .spacing(12);
 
@@ -23188,6 +23423,27 @@ impl TeltifyNative {
                 },
                 updates_progress_el,
                 row![
+                    text_input(
+                        self.tr("Pega enlace de playlist Spotify / YouTube...", "Paste Spotify / YouTube playlist link..."),
+                        &self.import_url_input
+                    )
+                    .on_input(Message::ImportUrlChanged)
+                    .on_submit(Message::SubmitImportUrl)
+                    .padding([7, 12])
+                    .width(Length::Fill)
+                    .style(search_input_style(&self.ui)),
+                    button(text(if self.import_url_loading {
+                        self.tr("Importando...", "Importing...")
+                    } else {
+                        self.tr("Importar playlist", "Import playlist")
+                    }).size(12))
+                        .padding([7, 14])
+                        .style(pill_btn_style(&self.ui, true))
+                        .on_press(Message::SubmitImportUrl),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                row![
                     text_input("Pegar código Teltify (teltify:track:...)...", &self.teltify_code_input)
                         .on_input(Message::CodeInputChanged)
                         .on_submit(Message::RedeemTeltifyCode)
@@ -23520,23 +23776,6 @@ impl TeltifyNative {
                     neon_presets,
                 ]
                 .spacing(12),
-            )
-            .padding(18)
-            .width(Length::Fill)
-            .style(|_| glass_panel_style(&self.ui, 16.0)),
-            container(
-                row![
-                    column![
-                        text("Modo totalmente transparente").size(16),
-                        text("Ventana nativa transparente sobre el escritorio.").size(12).color(self.ui.text_secondary()),
-                    ]
-                    .width(Length::Fill),
-                    button(text(if self.ui.ultra_transparent { "Activado" } else { "Desactivado" }).size(12))
-                        .padding([8, 16])
-                        .style(pill_btn_style(&self.ui, self.ui.ultra_transparent))
-                        .on_press(Message::ToggleUltraTransparent(!self.ui.ultra_transparent)),
-                ]
-                .align_y(Alignment::Center),
             )
             .padding(18)
             .width(Length::Fill)
@@ -25826,6 +26065,21 @@ impl TeltifyNative {
                     button(
                         row![
                             column![
+                                text(self.tr("Exportar tarjeta PNG", "Export PNG Card")).size(12).color(Color::WHITE),
+                                text(self.tr("Guarda portada + letra actual en Imágenes", "Saves cover + active lyric to Pictures")).size(10).color(Color::from_rgba8(226, 232, 240, 0.60)),
+                            ]
+                            .width(Length::Fill),
+                            text("PNG").size(11).color(display_accent),
+                        ]
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding([7, 10])
+                    .style(pill_btn_style(&self.ui, false))
+                    .on_press(Message::ExportLyricCardPng),
+                    button(
+                        row![
+                            column![
                                 text("Fondo de portada").size(12).color(Color::WHITE),
                                 text("Portada difuminada detrás de todo").size(10).color(Color::from_rgba8(226, 232, 240, 0.60)),
                             ]
@@ -26315,16 +26569,27 @@ impl TeltifyNative {
             content = content.push(res_col);
         }
 
+        let bass_pulse = if self.is_playing && !self.gaming_perf_mode {
+            ((self.spectrum[0] + self.spectrum[1] + self.spectrum[2]) / 3.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let pill_border_col = if bass_pulse > 0.01 {
+            Color { a: (0.18 + bass_pulse * 0.50).min(0.75), ..self.ui.accent() }
+        } else {
+            Color::from_rgba8(255, 255, 255, 0.14)
+        };
+        let pill_border_w = 1.0 + bass_pulse * 0.9;
         let pill = container(content)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(if self.island_search_open { Alignment::Start } else { Alignment::Center })
             .padding(if self.island_search_open { [10, 14] } else { [0, 14] })
-            .style(|_| container::Style {
+            .style(move |_| container::Style {
                 background: Some(Background::Color(Color::from_rgba8(18, 22, 30, 0.62))),
                 border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
+                    color: pill_border_col,
+                    width: pill_border_w,
                     radius: Radius::from(if self.island_search_open || self.island_add_menu_open { 20.0 } else { 999.0 }),
                 },
                 ..Default::default()
